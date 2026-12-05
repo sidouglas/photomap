@@ -83,6 +83,24 @@ func IsSidecar(path string) bool {
 	return sidecarExts[strings.ToLower(filepath.Ext(path))]
 }
 
+// skipDirs are directories to prune from a recursive scan. @eaDir holds
+// Synology's own thumbnail/metadata caches (scattered throughout a photo tree);
+// the rest are system/bin folders on DSM. Scanning into them would index
+// thousands of junk thumbnails as if they were the user's photos.
+var skipDirs = map[string]bool{
+	"@eaDir":    true,
+	"#recycle":  true,
+	"#snapshot": true,
+	"@tmp":      true,
+	".git":      true,
+}
+
+// SkipDir reports whether a directory (by base name) should be pruned from the
+// scan.
+func SkipDir(name string) bool {
+	return skipDirs[name]
+}
+
 // playableCodecs are video codecs mainstream browsers decode in an MP4/WebM.
 // HEVC/h265 is deliberately excluded (no reliable browser support); such clips
 // fall back to a proxy or download. Empty codec (photos) is treated playable.

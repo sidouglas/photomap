@@ -89,6 +89,10 @@ func (s *Scanner) run() {
 				return nil // keep going past unreadable entries
 			}
 			if d.IsDir() {
+				// Prune Synology system folders (@eaDir thumbnail caches, #recycle, …).
+				if path != s.library && media.SkipDir(d.Name()) {
+					return filepath.SkipDir
+				}
 				return nil
 			}
 			kind, ok := media.Classify(path)
