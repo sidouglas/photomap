@@ -1,0 +1,24 @@
+<svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="PhotoMap logo">
+  <defs>
+    <linearGradient id="pin" x1="64" y1="6" x2="64" y2="122" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#5b9bff"/>
+      <stop offset="1" stop-color="#2f6fe0"/>
+    </linearGradient>
+    <clipPath id="photo"><circle cx="64" cy="49" r="27"/></clipPath>
+  </defs>
+
+  <!-- map pin -->
+  <path d="M64 6C41.9 6 24 23.9 24 46c0 29.5 32.9 66.3 38.1 72a2.6 2.6 0 0 0 3.8 0C71.1 112.3 104 75.5 104 46 104 23.9 86.1 6 64 6Z" fill="url(#pin)"/>
+
+  <!-- inner photo -->
+  <circle cx="64" cy="49" r="27" fill="#ffffff"/>
+  <g clip-path="url(#photo)">
+    <rect x="37" y="22" width="54" height="54" fill="#e9f1ff"/>
+    <!-- sun -->
+    <circle cx="52" cy="40" r="7" fill="#ffc94d"/>
+    <!-- back ridge -->
+    <path d="M37 60 54 44 68 56 80 45 91 57v19H37z" fill="#7fb0ff"/>
+    <!-- front ridge -->
+    <path d="M37 69 59 53 74 66 91 54v22H37z" fill="#2f6fe0"/>
+  </g>
+</svg>

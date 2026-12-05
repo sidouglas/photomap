@@ -1,6 +1,10 @@
-# PhotoMap
+<p align="center">
+  <img src="assets/logo.png" width="104" alt="PhotoMap logo">
+</p>
 
-**A better way to *view* the photo library you already keep on your Synology NAS.**
+<h1 align="center">PhotoMap</h1>
+
+<p align="center"><b>A better way to view the photo library you already keep on your Synology NAS.</b></p>
 
 Keep using **Synology Photos** for what it's good at — uploading and backing up photos and
 videos from your phone. Point **PhotoMap** at the exact same folders to get the experience
@@ -56,6 +60,18 @@ so your footage lands on the map alongside your photos. All in pure Go, no exter
 - **Search & filters** — filename/camera text, photo/video, located-only.
 - **Shareable URLs** — every view and open item is linkable (`#/map`, `#/album/5`,
   `#/photo/123`).
+
+## Screenshots
+
+> Shown with a neutral demo library (placeholder images in cities worldwide).
+
+| Timeline | Map |
+|---|---|
+| [![Timeline](assets/screenshots/timeline.jpg)](assets/screenshots/timeline.jpg) | [![Map](assets/screenshots/map.jpg)](assets/screenshots/map.jpg) |
+
+Viewer with the Synology-style info panel (camera settings, location, Open-in-OpenStreetMap):
+
+[![Viewer with info panel](assets/screenshots/viewer.jpg)](assets/screenshots/viewer.jpg)
 
 ## Notes
 

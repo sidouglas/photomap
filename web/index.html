@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PhotoMap</title>
+<link rel="icon" href="logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"
       integrity="sha512-h9FcoyWjHcOcmEVkxOfTLnmZFWIH0iZhZT1H2TbOq55xssQGEJHEaIm+PgoUaZbRvQTNTluNOEfb1ZRy6D3BOw=="
       crossorigin="" referrerpolicy="no-referrer">
@@ -26,6 +27,7 @@
          background:var(--bg); color:var(--fg); }
   header { position:sticky; top:0; z-index:500; display:flex; align-items:center; gap:16px;
            padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--line); }
+  header .brand { margin-right:-8px; }
   header h1 { font-size:16px; margin:0; letter-spacing:.3px; }
   .tabs { display:flex; gap:4px; }
   .tab { padding:6px 12px; border-radius:8px; cursor:pointer; color:var(--muted); }
@@ -110,6 +112,7 @@
 </head>
 <body>
 <header>
+  <img src="logo.svg" class="brand" alt="" width="24" height="24">
   <h1>PhotoMap</h1>
   <div class="tabs">
     <div class="tab active" data-view="timeline">Timeline</div>
