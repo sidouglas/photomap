@@ -32,7 +32,10 @@ Early. Milestones:
   GPS9 (Hero11+) is parsed and unit-tested, but **not yet verified on a real clip**.
 - [x] **M4** — manual albums (create / add / remove / delete), search + filters
   (text, photo/video, located-only), deleted-file pruning, timezone-stable dates.
-- [ ] **M5** — package + DSM Task Scheduler deploy.
+- [x] **M5** — packaging: static ARM64/AMD64 cross-build, DSM launcher + Task
+  Scheduler guide ([deploy/DEPLOY.md](deploy/DEPLOY.md)), `make bundle`. Validated by
+  running the real linux/arm64 binary in a container (boots, serves, indexes photos
+  with no ffmpeg). On-device ffmpeg + first real-library run still pending NAS access.
 
 ### Notes
 

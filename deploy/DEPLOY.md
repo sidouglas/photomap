@@ -1,0 +1,119 @@
+# Deploying PhotoMap on a Synology DS220j (no Docker)
+
+The DS220j can't practically run Docker (512 MB RAM), so PhotoMap ships as a single
+static binary you run via DSM's **Task Scheduler**. The binary has **no glibc
+dependency**, so it runs on any DSM 7 ARM64 model as-is. Only `ffmpeg`/`ffprobe`
+(used for video thumbnails + metadata) need to be provided — photos work without them.
+
+## 0. Prerequisites
+
+- SSH enabled: **Control Panel → Terminal & SNMP → Enable SSH service**.
+- Know your NAS IP and an admin login.
+
+## 1. Copy the files to the NAS
+
+On your Mac, from the repo, build the bundle:
+
+```sh
+make bundle          # produces dist/photomap-ds220j.tar.gz
+```
+
+Copy it over and unpack into a shared folder (create one, e.g. `apps`):
+
+```sh
+scp dist/photomap-ds220j.tar.gz <you>@<nas-ip>:/volume1/apps/
+ssh <you>@<nas-ip>
+cd /volume1/apps && tar xzf photomap-ds220j.tar.gz && cd photomap-ds220j
+```
+
+You now have: `photomap` (the binary), `run.sh`, `config.env.example`, this guide.
+
+## 2. Get ffmpeg + ffprobe onto the NAS
+
+PhotoMap looks for `ffmpeg`/`ffprobe` **next to the binary first**, then on `PATH`.
+First check what the box is:
+
+```sh
+uname -m            # expect: aarch64
+uname -r            # kernel version
+ldd --version | head -1
+```
+
+Then choose one:
+
+**Option A — SynoCommunity package (easiest).**
+Add the SynoCommunity package source in **Package Center → Settings → Package Sources**
+(`https://packages.synocommunity.com/`), install **ffmpeg**, then point PhotoMap at it
+by adding its bin dir to `PATH` in `config.env` is not enough — instead symlink the two
+binaries next to PhotoMap:
+
+```sh
+ln -sf /var/packages/ffmpeg/target/bin/ffmpeg  /volume1/apps/photomap-ds220j/ffmpeg
+ln -sf /var/packages/ffmpeg/target/bin/ffprobe /volume1/apps/photomap-ds220j/ffprobe
+```
+
+(the exact path may differ by package version — `find /var/packages -name ffprobe` to locate it.)
+
+**Option B — a static build.** Download a static ARM64 ffmpeg, put `ffmpeg` and
+`ffprobe` next to the `photomap` binary, and `chmod +x` them. If `ldd --version` above
+is **2.28 or newer**, a glibc build works (e.g. BtbN's `linuxarm64`); if older, use a
+**musl/fully-static** build. Verify it actually runs on *this* box:
+
+```sh
+./ffmpeg -version      # must print a version, not "cannot execute" / "not found"
+```
+
+> If you skip this step, PhotoMap still runs — photos index and get thumbnails fine —
+> but videos won't get thumbnails or GPS. The startup log will say `ffmpeg MISSING`.
+
+## 3. Configure
+
+```sh
+cp config.env.example config.env
+vi config.env         # set LIBRARY (e.g. /volume1/photo), ADDR (e.g. :8080)
+```
+
+## 4. Test it by hand first
+
+```sh
+sh run.sh &
+sleep 2
+tail -n 5 photomap.log          # should show "ffmpeg=... (ok)" and "listening on :8080"
+curl -s localhost:8080/api/scan/status
+```
+
+Open **http://&lt;nas-ip&gt;:8080** in a browser and click **Scan**. Watch memory while it
+scans (`top -d 2`), especially during the first thumbnail pass. When happy, stop the
+hand-run: `pkill -f photomap`.
+
+## 5. Start automatically at boot (Task Scheduler)
+
+**Control Panel → Task Scheduler → Create → Triggered Task → User-defined script**
+
+- **Task:** PhotoMap
+- **User:** `root` (simplest — reads the library, writes the cache). Or a user with read
+  access to `LIBRARY` and write access to the app folder.
+- **Event:** Boot-up
+- **Task Settings → Run command:**
+  ```
+  sh /volume1/apps/photomap-ds220j/run.sh
+  ```
+
+Save, then select the task and **Run** it once to start now (no reboot needed).
+
+## 6. Verify
+
+- `tail -f /volume1/apps/photomap-ds220j/photomap.log`
+- Browse `http://<nas-ip>:8080`, Scan, check the Map for your GoPro/Android clips.
+
+## Updating later
+
+Rebuild the bundle on your Mac, copy the new `photomap` binary over the old one, and
+**Run** the task again (or reboot). The SQLite index and thumbnail cache in `data/`
+are preserved; a rescan is incremental.
+
+## Notes
+
+- Memory: the binary self-caps at ~300 MB (`GOMEMLIMIT`); thumbnails build one at a time.
+- Port 8080 is a suggestion — change `ADDR` if something else uses it.
+- Geotags are stored in PhotoMap's DB only; your original files are never modified.
