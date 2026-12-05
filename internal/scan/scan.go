@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"photomap/internal/exifmeta"
+	"photomap/internal/gopro"
 	"photomap/internal/media"
 	"photomap/internal/store"
 	"photomap/internal/videometa"
@@ -30,14 +31,15 @@ type Status struct {
 type Scanner struct {
 	db      *store.DB
 	library string
+	ffmpeg  string
 	ffprobe string
 
 	mu     sync.Mutex
 	status Status
 }
 
-func New(db *store.DB, library, ffprobe string) *Scanner {
-	return &Scanner{db: db, library: library, ffprobe: ffprobe}
+func New(db *store.DB, library, ffmpeg, ffprobe string) *Scanner {
+	return &Scanner{db: db, library: library, ffmpeg: ffmpeg, ffprobe: ffprobe}
 }
 
 func (s *Scanner) Status() Status {
@@ -148,7 +150,24 @@ func (s *Scanner) index(path string, kind media.Kind) {
 				it.GeoSource = media.GeoFile
 			}
 		}
-		// GoPro GPMF GPS (when no ISO-6709 location tag) arrives in M3.
+		// No standard location tag? Try GoPro GPMF telemetry (the gpmd stream).
+		if it.Lat == nil {
+			fix, found, err := gopro.ExtractFix(s.ffmpeg, s.ffprobe, path)
+			switch {
+			case err != nil:
+				// Don't let a failed extraction masquerade as "no GPS": log it
+				// and count it, so an incremental rescan can be forced later.
+				log.Printf("scan: gpmf %s: %v", path, err)
+				s.bump(func(st *Status) { st.Errors++ })
+			case found:
+				lat, lon := fix.Lat, fix.Lon
+				it.Lat, it.Lon = &lat, &lon
+				it.GeoSource = media.GeoFile
+				if it.TakenAt.IsZero() && !fix.Time.IsZero() {
+					it.TakenAt = fix.Time
+				}
+			}
+		}
 	}
 
 	if it.TakenAt.IsZero() {

@@ -47,7 +47,7 @@ func main() {
 	log.Printf("photomap: ffmpeg=%s (%s) ffprobe=%s (%s)",
 		ffmpeg, okText(ffbin.Available(ffmpeg)), ffprobe, okText(ffbin.Available(ffprobe)))
 
-	sc := scan.New(db, cfg.LibraryPath, ffprobe)
+	sc := scan.New(db, cfg.LibraryPath, ffmpeg, ffprobe)
 	srv := server.New(db, sc, cfg.CachePath, ffmpeg, webFS)
 
 	log.Printf("photomap: library=%s cache=%s listening on %s", cfg.LibraryPath, cfg.CachePath, cfg.Addr)

@@ -27,9 +27,18 @@ Early. Milestones:
 - [x] **M2** — video metadata (`ffprobe`), video thumbnails (ffmpeg / GoPro `.THM`),
   HEVC playback with `.LRV` proxy fallback, Android-video GPS on the map, marker
   clustering, infinite-scroll timeline.
-- [ ] **M3** — **GoPro GPMF GPS** extraction (the headline: GoPro footage on the map).
+- [x] **M3** — **GoPro GPMF GPS** extraction (the headline: GoPro footage on the map).
+  GPS5 validated end-to-end against GoPro's real hero5 sample (matches exiftool).
+  GPS9 (Hero11+) is parsed and unit-tested, but **not yet verified on a real clip**.
 - [ ] **M4** — albums + search.
 - [ ] **M5** — package + DSM Task Scheduler deploy.
+
+### Known issues (parked)
+
+- **GoPro timestamps.** GoPro writes *local* time into the MP4 `creation_time`
+  (fake-UTC), while GPMF carries true UTC — they differ by the camera's timezone
+  offset. `taken_at` handling will be settled in M4 before date filters are built.
+- Deleted files aren't pruned from the index yet (planned for M4).
 
 ## Run (development)
 
