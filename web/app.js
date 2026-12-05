@@ -2,93 +2,43 @@
 
 const $ = (s) => document.querySelector(s);
 const api = (p) => fetch(p).then((r) => r.json());
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
-// ---- view switching ----
-const views = { timeline: $("#timeline"), map: $("#map") };
+const views = { timeline: $("#timeline"), map: $("#map"), albums: $("#albums") };
 let mapInited = false;
 
-document.querySelectorAll(".tab").forEach((t) => {
-  t.addEventListener("click", () => {
-    document.querySelectorAll(".tab").forEach((x) => x.classList.remove("active"));
-    t.classList.add("active");
-    const v = t.dataset.view;
-    views.timeline.classList.toggle("hidden", v !== "timeline");
-    views.map.classList.toggle("hidden", v !== "map");
-    if (v === "map") initMap();
-  });
-});
+// ---- view switching ----
+function showView(v) {
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.view === v));
+  for (const k of Object.keys(views)) views[k].classList.toggle("hidden", k !== v);
+  $("#toolbar").classList.toggle("hidden", v !== "timeline");
+  if (v === "map") initMap();
+  if (v === "albums" && !state.album) renderAlbumList();
+}
+document.querySelectorAll(".tab").forEach((t) =>
+  t.addEventListener("click", () => { state.album = null; showView(t.dataset.view); }));
 
-// ---- timeline (paginated / infinite scroll) ----
-const PAGE = 200;
-const tl = { offset: 0, loading: false, done: false, dayKey: null, grid: null };
+const state = { album: null };
 
+// ---- shared helpers ----
 function dayLabel(ts) {
-  // ts is an RFC3339 string from the API (time.Time JSON), not unix seconds.
+  // ts is wall-clock pinned to UTC; render in UTC so the recorded time never shifts.
   return new Date(ts).toLocaleDateString(undefined, {
-    weekday: "long", year: "numeric", month: "long", day: "numeric",
+    weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: "UTC",
   });
 }
-
-function resetTimeline() {
-  Object.assign(tl, { offset: 0, loading: false, done: false, dayKey: null, grid: null });
-  views.timeline.innerHTML = `<div id="sentinel"></div>`;
-  observeSentinel();
-  loadMore();
-}
-
-async function loadMore() {
-  if (tl.loading || tl.done) return;
-  tl.loading = true;
-  const items = await api(`/api/media?limit=${PAGE}&offset=${tl.offset}`);
-  if (items.length < PAGE) tl.done = true;
-  tl.offset += items.length;
-
-  if (!items.length && tl.offset === 0) {
-    views.timeline.innerHTML =
-      `<div class="empty">No media indexed yet.<br>Click <b>Scan</b> to index your library.</div>`;
-    return;
-  }
-  const sentinel = $("#sentinel");
-  for (const it of items) {
-    const k = dayLabel(it.taken_at);
-    if (k !== tl.dayKey) {
-      tl.dayKey = k;
-      const group = document.createElement("div");
-      group.className = "daygroup";
-      group.innerHTML = `<h2>${k}</h2>`;
-      tl.grid = document.createElement("div");
-      tl.grid.className = "grid";
-      group.appendChild(tl.grid);
-      views.timeline.insertBefore(group, sentinel);
-    }
-    tl.grid.appendChild(cell(it));
-  }
-  tl.loading = false;
-}
-
-let io;
-function observeSentinel() {
-  if (io) io.disconnect();
-  io = new IntersectionObserver((entries) => {
-    if (entries[0].isIntersecting) loadMore();
-  }, { rootMargin: "600px" });
-  const s = $("#sentinel");
-  if (s) io.observe(s);
-}
-
 function fmtDur(sec) {
   sec = Math.round(sec || 0);
   const m = Math.floor(sec / 60), s = sec % 60;
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
-function cell(it) {
+function cell(it, ctx) {
   const c = document.createElement("div");
   c.className = "cell";
   const img = document.createElement("img");
   img.loading = "lazy";
   img.src = `/api/thumb/${it.id}`;
-  // Fallback glyph when no thumbnail: play triangle for video, mountains for photo.
   const glyph = it.kind === "video" ? "&#9658;" : "&#9968;";
   img.onerror = () => { img.remove(); c.insertAdjacentHTML("afterbegin", `<div class="vid">${glyph}</div>`); };
   c.appendChild(img);
@@ -105,63 +55,239 @@ function cell(it) {
     b.textContent = "◉";
     c.appendChild(b);
   }
+  if (ctx && ctx.onRemove) {
+    const rm = document.createElement("div");
+    rm.className = "badge rm";
+    rm.textContent = "×";
+    rm.title = "Remove from album";
+    rm.style.cssText = "top:6px;right:6px;bottom:auto;font-size:14px;line-height:1";
+    rm.addEventListener("click", (e) => { e.stopPropagation(); ctx.onRemove(it, c); });
+    c.appendChild(rm);
+  }
   c.addEventListener("click", () => openLightbox(it));
   return c;
 }
 
+// append date-grouped items into a container, continuing from a running group
+function appendGrouped(container, items, groupRef, ctx) {
+  const sentinel = container.querySelector("#sentinel");
+  for (const it of items) {
+    const k = dayLabel(it.taken_at);
+    if (k !== groupRef.key) {
+      groupRef.key = k;
+      const group = document.createElement("div");
+      group.className = "daygroup";
+      group.innerHTML = `<h2>${k}</h2>`;
+      groupRef.grid = document.createElement("div");
+      groupRef.grid.className = "grid";
+      group.appendChild(groupRef.grid);
+      if (sentinel) container.insertBefore(group, sentinel);
+      else container.appendChild(group);
+    }
+    groupRef.grid.appendChild(cell(it, ctx));
+  }
+}
+
+// ---- timeline (filtered + paginated) ----
+const PAGE = 200;
+const tl = { offset: 0, loading: false, done: false, group: { key: null, grid: null } };
+
+function timelineParams() {
+  const p = new URLSearchParams();
+  const q = $("#search").value.trim();
+  const kind = $("#kindFilter").value;
+  if (q) p.set("q", q);
+  if (kind) p.set("kind", kind);
+  if ($("#geoFilter").checked) p.set("geo", "1");
+  return p;
+}
+
+function resetTimeline() {
+  Object.assign(tl, { offset: 0, loading: false, done: false, group: { key: null, grid: null } });
+  views.timeline.innerHTML = `<div id="sentinel"></div>`;
+  observeSentinel();
+  loadMore();
+}
+
+async function loadMore() {
+  if (tl.loading || tl.done) return;
+  tl.loading = true;
+  const p = timelineParams();
+  p.set("limit", PAGE); p.set("offset", tl.offset);
+  const items = await api(`/api/media?${p}`);
+  if (items.length < PAGE) tl.done = true;
+  tl.offset += items.length;
+  if (!items.length && tl.offset === 0) {
+    const q = $("#search").value.trim();
+    views.timeline.innerHTML = `<div class="empty">${q ? "No matches." : "No media indexed yet.<br>Click <b>Scan</b> to index your library."}</div>`;
+    return;
+  }
+  appendGrouped(views.timeline, items, tl.group);
+  tl.loading = false;
+}
+
+let io;
+function observeSentinel() {
+  if (io) io.disconnect();
+  io = new IntersectionObserver((e) => { if (e[0].isIntersecting) loadMore(); }, { rootMargin: "600px" });
+  const s = $("#sentinel");
+  if (s) io.observe(s);
+}
+
+// filter events (debounced search)
+let searchTimer;
+$("#search").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(resetTimeline, 250); });
+$("#kindFilter").addEventListener("change", resetTimeline);
+$("#geoFilter").addEventListener("change", resetTimeline);
+
+// ---- albums ----
+async function renderAlbumList() {
+  state.album = null;
+  const el = views.albums;
+  const albums = await api("/api/albums");
+  el.innerHTML = `
+    <div class="albHeader">
+      <h2>Albums</h2>
+      <input id="newAlbumName" placeholder="New album name…" autocomplete="off"
+             style="background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px 10px;">
+      <button class="btn" id="newAlbumBtn">Create</button>
+    </div>
+    <div class="albGrid" id="albGrid"></div>`;
+  const createBtn = el.querySelector("#newAlbumBtn");
+  const nameInput = el.querySelector("#newAlbumName");
+  const create = async () => {
+    const name = nameInput.value.trim();
+    if (!name) return;
+    await fetch("/api/albums", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+    renderAlbumList();
+  };
+  createBtn.onclick = create;
+  nameInput.addEventListener("keydown", (e) => { if (e.key === "Enter") create(); });
+
+  const grid = el.querySelector("#albGrid");
+  if (!albums.length) {
+    grid.innerHTML = `<div class="empty" style="margin-top:6vh">No albums yet. Name one above, then add photos from the viewer.</div>`;
+    return;
+  }
+  for (const a of albums) {
+    const card = document.createElement("div");
+    card.className = "albCard";
+    const cover = a.cover_id ? `<img class="cover" src="/api/thumb/${a.cover_id}">` : `<div class="cover"></div>`;
+    card.innerHTML = `${cover}<div class="meta"><div class="name">${esc(a.name)}</div><div class="cnt">${a.count} item${a.count === 1 ? "" : "s"}</div></div>`;
+    card.addEventListener("click", () => openAlbum(a.id));
+    grid.appendChild(card);
+  }
+}
+
+async function openAlbum(id) {
+  const album = await api(`/api/albums/${id}`);
+  state.album = album;
+  const el = views.albums;
+  el.innerHTML = `
+    <div class="albHeader">
+      <span class="back">&larr; Albums</span>
+      <h2>${esc(album.name)}</h2>
+      <span class="cnt" style="color:var(--muted)">${album.count} item${album.count === 1 ? "" : "s"}</span>
+      <button class="btn danger" id="delAlbum">Delete album</button>
+    </div>
+    <div id="albumItems"></div>`;
+  el.querySelector(".back").onclick = () => renderAlbumList();
+  el.querySelector("#delAlbum").onclick = async () => {
+    await fetch(`/api/albums/${album.id}`, { method: "DELETE" });
+    renderAlbumList();
+  };
+  const container = el.querySelector("#albumItems");
+  const items = await api(`/api/media?album=${album.id}&limit=1000`);
+  if (!items.length) {
+    container.innerHTML = `<div class="empty" style="margin-top:6vh">Empty. Open a photo and use “Add to album”.</div>`;
+    return;
+  }
+  const group = { key: null, grid: null };
+  appendGrouped(container, items, group, {
+    onRemove: async (it, cellEl) => {
+      await fetch(`/api/albums/${album.id}/items/${it.id}`, { method: "DELETE" });
+      cellEl.remove();
+    },
+  });
+}
+
 // ---- lightbox ----
 const lb = $("#lightbox"), lbBody = $("#lbBody");
+let currentItem = null;
 $("#lbClose").addEventListener("click", closeLightbox);
 lb.addEventListener("click", (e) => { if (e.target === lb) closeLightbox(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeLightbox(); });
 
 function openLightbox(it) {
+  currentItem = it;
   lbBody.innerHTML = "";
   lb.classList.add("open");
   if (it.kind === "photo") {
     const img = document.createElement("img");
     img.src = `/api/file/${it.id}`;
     lbBody.appendChild(img);
-    return;
+  } else {
+    playWithFallback(it, [`/api/file/${it.id}`, `/api/file/${it.id}?proxy=1`]);
   }
-  // Video: try the original first (Safari/newer Chrome decode HEVC natively),
-  // then the .LRV proxy, then offer a download. A codec the browser can't
-  // decode may fire `error` OR silently load with videoWidth===0, so check both.
-  playWithFallback(it, [
-    `/api/file/${it.id}`,
-    `/api/file/${it.id}?proxy=1`,
-  ]);
+  const actions = document.createElement("div");
+  actions.className = "lbActions";
+  actions.innerHTML = `<button class="btn" id="addAlbumBtn">+ Add to album</button>`;
+  actions.querySelector("#addAlbumBtn").addEventListener("click", (e) => { e.stopPropagation(); toggleAddPanel(); });
+  lbBody.appendChild(actions);
 }
+function closeLightbox() { lb.classList.remove("open"); lbBody.innerHTML = ""; currentItem = null; }
 
 function playWithFallback(it, sources) {
   let i = 0;
   const v = document.createElement("video");
-  v.controls = true;
-  v.autoplay = true;
-  v.playsInline = true;
+  v.controls = true; v.autoplay = true; v.playsInline = true;
   lbBody.appendChild(v);
-
   const next = () => {
-    i++;
-    if (i < sources.length) {
-      v.src = sources[i];
-      v.load();
-    } else {
-      lbBody.innerHTML =
-        `<div class="notice">This video can’t play in the browser` +
-        (it.codec ? ` (${it.codec})` : ``) + `.<br>` +
-        `<a href="/api/file/${it.id}" download>Download original</a></div>`;
+    if (++i < sources.length) { v.src = sources[i]; v.load(); }
+    else {
+      const a = lbBody.querySelector(".lbActions");
+      lbBody.innerHTML = `<div class="notice">This video can’t play in the browser` +
+        (it.codec ? ` (${it.codec})` : ``) + `.<br><a href="/api/file/${it.id}" download>Download original</a></div>`;
+      if (a) lbBody.appendChild(a);
     }
   };
   v.addEventListener("error", next);
-  v.addEventListener("loadedmetadata", () => {
-    if (v.videoWidth === 0) next(); // audio loaded but video track undecodable
-  });
+  v.addEventListener("loadedmetadata", () => { if (v.videoWidth === 0) next(); });
   v.src = sources[i];
 }
-function closeLightbox() {
-  lb.classList.remove("open");
-  lbBody.innerHTML = "";
+
+async function toggleAddPanel() {
+  const existing = lbBody.querySelector(".addpanel");
+  if (existing) { existing.remove(); return; }
+  const albums = await api("/api/albums");
+  const panel = document.createElement("div");
+  panel.className = "addpanel";
+  panel.addEventListener("click", (e) => e.stopPropagation());
+  let rows = albums.map((a) => `<div class="row" data-id="${a.id}">${esc(a.name)} <span style="color:var(--muted)">(${a.count})</span></div>`).join("");
+  panel.innerHTML =
+    `<div style="color:var(--muted);font-size:12px;padding:0 9px 6px">Add to…</div>${rows}` +
+    `<div class="row" style="border-top:1px solid var(--line);margin-top:4px">` +
+    `<input id="addNewAlbum" placeholder="New album…" style="width:100%;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:5px 8px"></div>`;
+  panel.querySelectorAll(".row[data-id]").forEach((row) =>
+    row.addEventListener("click", () => addToAlbum(Number(row.dataset.id))));
+  const inp = panel.querySelector("#addNewAlbum");
+  inp.addEventListener("keydown", async (e) => {
+    if (e.key !== "Enter" || !inp.value.trim()) return;
+    const res = await fetch("/api/albums", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: inp.value.trim() }) }).then((r) => r.json());
+    addToAlbum(res.id);
+  });
+  lbBody.appendChild(panel);
+}
+
+async function addToAlbum(albumId) {
+  if (!currentItem) return;
+  await fetch(`/api/albums/${albumId}/items`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ media_ids: [currentItem.id] }),
+  });
+  const panel = lbBody.querySelector(".addpanel");
+  if (panel) panel.innerHTML = `<div class="row" style="color:var(--accent)">Added ✓</div>`;
+  setTimeout(() => { const p = lbBody.querySelector(".addpanel"); if (p) p.remove(); }, 900);
 }
 
 // ---- map ----
@@ -170,9 +296,7 @@ async function initMap() {
   if (!mapInited) {
     mapInited = true;
     map = L.map("map").setView([20, 0], 2);
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19, attribution: "&copy; OpenStreetMap",
-    }).addTo(map);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap" }).addTo(map);
     markers = L.markerClusterGroup({ chunkedLoading: true }).addTo(map);
   }
   setTimeout(() => map.invalidateSize(), 50);
@@ -189,10 +313,7 @@ async function initMap() {
 
 // ---- scan ----
 const scanBtn = $("#scanBtn"), statusEl = $("#status");
-scanBtn.addEventListener("click", async () => {
-  await fetch("/api/scan", { method: "POST" });
-  pollScan();
-});
+scanBtn.addEventListener("click", async () => { await fetch("/api/scan", { method: "POST" }); pollScan(); });
 async function pollScan() {
   const st = await api("/api/scan/status");
   if (st.running) {
@@ -201,9 +322,10 @@ async function pollScan() {
     setTimeout(pollScan, 1000);
   } else {
     scanBtn.disabled = false;
-    if (st.seen) statusEl.textContent = `Indexed ${st.added} new, ${st.updated} updated`;
+    if (st.seen) statusEl.textContent = `Indexed ${st.added} new, ${st.updated} updated` + (st.removed ? `, ${st.removed} removed` : "");
     resetTimeline();
     if (mapInited) initMap();
+    if (!views.albums.classList.contains("hidden") && !state.album) renderAlbumList();
   }
 }
 

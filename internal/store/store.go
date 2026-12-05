@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS media (
   size         INTEGER NOT NULL DEFAULT 0,
   mtime        INTEGER NOT NULL DEFAULT 0,
   thumb_status TEXT NOT NULL DEFAULT 'pending',
+  last_seen    INTEGER NOT NULL DEFAULT 0,
   created_at   INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_media_taken ON media(taken_at DESC);
@@ -83,6 +84,7 @@ func Open(path string) (*DB, error) {
 func migrate(sdb *sql.DB) {
 	for _, stmt := range []string{
 		`ALTER TABLE media ADD COLUMN codec TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE media ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0`,
 	} {
 		_, _ = sdb.Exec(stmt) // ignore "duplicate column name"
 	}
@@ -108,7 +110,7 @@ func (d *DB) StatOf(path string) (mtime time.Time, size int64, found bool, err e
 // Upsert inserts or updates a media row by path. On update it preserves a
 // manual geotag: lat/lon/geo_source are only overwritten when the existing
 // geo_source is not 'manual'.
-func (d *DB) Upsert(it media.Item) error {
+func (d *DB) Upsert(it media.Item, seen int64) error {
 	var lat, lon any
 	if it.Lat != nil {
 		lat = *it.Lat
@@ -119,8 +121,8 @@ func (d *DB) Upsert(it media.Item) error {
 	_, err := d.sql.Exec(`
 INSERT INTO media
   (path, kind, taken_at, lat, lon, geo_source, width, height, duration, codec,
-   camera_make, camera_model, size, mtime, thumb_status, created_at)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'pending', ?)
+   camera_make, camera_model, size, mtime, thumb_status, last_seen, created_at)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'pending', ?, ?)
 ON CONFLICT(path) DO UPDATE SET
   kind=excluded.kind,
   taken_at=excluded.taken_at,
@@ -130,46 +132,79 @@ ON CONFLICT(path) DO UPDATE SET
   width=excluded.width, height=excluded.height, duration=excluded.duration,
   codec=excluded.codec,
   camera_make=excluded.camera_make, camera_model=excluded.camera_model,
-  size=excluded.size, mtime=excluded.mtime`,
+  size=excluded.size, mtime=excluded.mtime, last_seen=excluded.last_seen`,
 		it.Path, string(it.Kind), it.TakenAt.Unix(), lat, lon, string(it.GeoSource),
 		it.Width, it.Height, it.Duration, it.Codec, it.CameraMake, it.CameraModel,
-		it.Size, it.MTime.Unix(), time.Now().Unix())
+		it.Size, it.MTime.Unix(), seen, time.Now().Unix())
 	return err
+}
+
+// Touch records that an unchanged (skipped) file was seen in this scan, so it
+// isn't pruned.
+func (d *DB) Touch(path string, seen int64) error {
+	_, err := d.sql.Exec(`UPDATE media SET last_seen=? WHERE path=?`, seen, path)
+	return err
+}
+
+// PruneMissing removes rows not seen in the given scan — i.e. files that have
+// disappeared — but keeps manual geotags so hand-placed locations are never
+// lost. Caller MUST only invoke this after a fully successful walk of a
+// readable root, or a transient unmount would wipe the index.
+func (d *DB) PruneMissing(seen int64) (int, error) {
+	res, err := d.sql.Exec(
+		`DELETE FROM media WHERE last_seen < ? AND geo_source <> 'manual'`, seen)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
 }
 
 // ListFilter narrows the timeline / map queries.
 type ListFilter struct {
-	From, To   time.Time // zero = unbounded
-	HasGeo     bool      // only geotagged items
-	Query      string    // substring match on path/camera
-	Limit      int
-	Offset     int
+	From, To time.Time  // zero = unbounded
+	HasGeo   bool       // only geotagged items
+	Kind     media.Kind // "" = any
+	Query    string     // substring match on path/camera
+	AlbumID  int64      // 0 = not filtered by album
+	Limit    int
+	Offset   int
 }
 
 func (d *DB) List(f ListFilter) ([]media.Item, error) {
-	q := `SELECT id, path, kind, taken_at, lat, lon, geo_source, width, height,
-	             duration, codec, camera_make, camera_model, size, thumb_status
-	      FROM media WHERE 1=1`
+	q := `SELECT m.id, m.path, m.kind, m.taken_at, m.lat, m.lon, m.geo_source, m.width,
+	             m.height, m.duration, m.codec, m.camera_make, m.camera_model, m.size,
+	             m.thumb_status
+	      FROM media m`
 	var args []any
+	if f.AlbumID != 0 {
+		q += ` JOIN album_items ai ON ai.media_id = m.id AND ai.album_id = ?`
+		args = append(args, f.AlbumID)
+	}
+	q += ` WHERE 1=1`
 	if !f.From.IsZero() {
-		q += ` AND taken_at >= ?`
+		q += ` AND m.taken_at >= ?`
 		args = append(args, f.From.Unix())
 	}
 	if !f.To.IsZero() {
-		q += ` AND taken_at <= ?`
+		q += ` AND m.taken_at <= ?`
 		args = append(args, f.To.Unix())
 	}
 	if f.HasGeo {
-		q += ` AND lat IS NOT NULL AND lon IS NOT NULL`
+		q += ` AND m.lat IS NOT NULL AND m.lon IS NOT NULL`
+	}
+	if f.Kind != "" {
+		q += ` AND m.kind = ?`
+		args = append(args, string(f.Kind))
 	}
 	if f.Query != "" {
-		q += ` AND (path LIKE ? OR camera_model LIKE ? OR camera_make LIKE ?)`
+		q += ` AND (m.path LIKE ? OR m.camera_model LIKE ? OR m.camera_make LIKE ?)`
 		like := "%" + f.Query + "%"
 		args = append(args, like, like, like)
 	}
 	// id DESC breaks ties (burst shots, mtime fallbacks) so offset paging is
 	// stable and never skips/duplicates rows.
-	q += ` ORDER BY taken_at DESC, id DESC`
+	q += ` ORDER BY m.taken_at DESC, m.id DESC`
 	if f.Limit > 0 {
 		q += ` LIMIT ? OFFSET ?`
 		args = append(args, f.Limit, f.Offset)
@@ -200,7 +235,7 @@ func scanItem(r scanner) (media.Item, error) {
 		&it.Size, &it.ThumbStatus); err != nil {
 		return it, err
 	}
-	it.TakenAt = time.Unix(taken, 0)
+	it.TakenAt = time.Unix(taken, 0).UTC()
 	it.GeoSource = media.GeoSource(geo)
 	it.Playable = it.Kind != media.KindVideo || media.BrowserPlayable(it.Codec)
 	if lat.Valid && lon.Valid {
@@ -219,6 +254,97 @@ func scanItems(rows *sql.Rows) ([]media.Item, error) {
 		out = append(out, it)
 	}
 	return out, rows.Err()
+}
+
+// --- albums ---
+
+type Album struct {
+	ID      int64  `json:"id"`
+	Name    string `json:"name"`
+	Count   int    `json:"count"`
+	CoverID int64  `json:"cover_id,omitempty"` // a representative media id for the tile
+}
+
+func (d *DB) CreateAlbum(name string) (int64, error) {
+	res, err := d.sql.Exec(`INSERT INTO albums(name, created_at) VALUES(?, ?)`, name, time.Now().Unix())
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func (d *DB) DeleteAlbum(id int64) error {
+	_, err := d.sql.Exec(`DELETE FROM albums WHERE id=?`, id)
+	return err
+}
+
+func (d *DB) RenameAlbum(id int64, name string) error {
+	_, err := d.sql.Exec(`UPDATE albums SET name=? WHERE id=?`, name, id)
+	return err
+}
+
+// ListAlbums returns albums with their item count and a cover (most recent item).
+func (d *DB) ListAlbums() ([]Album, error) {
+	rows, err := d.sql.Query(`
+SELECT a.id, a.name,
+       COUNT(ai.media_id),
+       COALESCE((SELECT ai2.media_id FROM album_items ai2
+                 JOIN media m2 ON m2.id = ai2.media_id
+                 WHERE ai2.album_id = a.id
+                 ORDER BY m2.taken_at DESC LIMIT 1), 0)
+FROM albums a
+LEFT JOIN album_items ai ON ai.album_id = a.id
+GROUP BY a.id, a.name
+ORDER BY a.created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Album{}
+	for rows.Next() {
+		var a Album
+		if err := rows.Scan(&a.ID, &a.Name, &a.Count, &a.CoverID); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (d *DB) GetAlbum(id int64) (Album, error) {
+	var a Album
+	row := d.sql.QueryRow(`
+SELECT a.id, a.name, COUNT(ai.media_id)
+FROM albums a LEFT JOIN album_items ai ON ai.album_id = a.id
+WHERE a.id = ? GROUP BY a.id, a.name`, id)
+	err := row.Scan(&a.ID, &a.Name, &a.Count)
+	return a, err
+}
+
+// AddToAlbum inserts media into an album (idempotent via INSERT OR IGNORE).
+func (d *DB) AddToAlbum(albumID int64, mediaIDs []int64) error {
+	tx, err := d.sql.Begin()
+	if err != nil {
+		return err
+	}
+	stmt, err := tx.Prepare(`INSERT OR IGNORE INTO album_items(album_id, media_id) VALUES(?, ?)`)
+	if err != nil {
+		tx.Rollback()
+		return err
+	}
+	defer stmt.Close()
+	for _, mid := range mediaIDs {
+		if _, err := stmt.Exec(albumID, mid); err != nil {
+			tx.Rollback()
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (d *DB) RemoveFromAlbum(albumID, mediaID int64) error {
+	_, err := d.sql.Exec(`DELETE FROM album_items WHERE album_id=? AND media_id=?`, albumID, mediaID)
+	return err
 }
 
 // MarkThumb records the outcome of a thumbnail build (ready|failed) so the

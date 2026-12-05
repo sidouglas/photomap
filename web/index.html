@@ -36,7 +36,37 @@
   button.scan:disabled { opacity:.5; cursor:default; }
   .status { color:var(--muted); font-size:13px; min-width:0; white-space:nowrap;
             overflow:hidden; text-overflow:ellipsis; max-width:38vw; }
+  #toolbar { position:sticky; top:53px; z-index:400; display:flex; gap:10px; align-items:center;
+             padding:8px 16px; background:var(--panel); border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  #toolbar input[type=search], #toolbar select { background:var(--bg); color:var(--fg);
+             border:1px solid var(--line); border-radius:8px; padding:6px 10px; font-size:14px; }
+  #toolbar input[type=search] { min-width:220px; flex:1; max-width:360px; }
+  #toolbar .chk { color:var(--muted); font-size:13px; display:flex; align-items:center; gap:5px; cursor:pointer; }
+  #toolbar.hidden { display:none; }
   main { padding:16px; }
+  /* albums */
+  #albums { padding:16px; }
+  .albHeader { display:flex; align-items:center; gap:12px; margin-bottom:14px; }
+  .albHeader h2 { margin:0; font-size:18px; }
+  .albHeader .back { cursor:pointer; color:var(--accent); }
+  .albGrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:12px; }
+  .albCard { background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden;
+             cursor:pointer; }
+  .albCard .cover { aspect-ratio:3/2; background:var(--line); display:block; width:100%; object-fit:cover; }
+  .albCard .meta { padding:8px 10px; }
+  .albCard .meta .name { font-weight:600; font-size:14px; }
+  .albCard .meta .cnt { color:var(--muted); font-size:12px; }
+  .albCard.new { display:flex; align-items:center; justify-content:center; color:var(--muted);
+                 min-height:150px; border-style:dashed; font-size:14px; }
+  .btn { background:var(--line); color:var(--fg); border:0; padding:6px 12px; border-radius:7px;
+         cursor:pointer; font-size:13px; }
+  .btn.danger { color:#ff6b6b; }
+  /* add-to-album panel in lightbox */
+  .lb .addpanel { position:absolute; top:14px; left:18px; background:var(--panel); border:1px solid var(--line);
+                  border-radius:10px; padding:8px; min-width:200px; max-height:60vh; overflow:auto; }
+  .lb .addpanel .row { padding:7px 9px; border-radius:6px; cursor:pointer; color:var(--fg); font-size:14px; }
+  .lb .addpanel .row:hover { background:var(--line); }
+  .lb .lbActions { position:absolute; bottom:18px; left:50%; transform:translateX(-50%); display:flex; gap:8px; }
   .daygroup h2 { font-size:14px; color:var(--muted); font-weight:600; margin:18px 4px 8px; }
   .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:4px; }
   .cell { position:relative; aspect-ratio:1/1; background:var(--line); border-radius:6px;
@@ -68,14 +98,26 @@
   <div class="tabs">
     <div class="tab active" data-view="timeline">Timeline</div>
     <div class="tab" data-view="map">Map</div>
+    <div class="tab" data-view="albums">Albums</div>
   </div>
   <div class="spacer"></div>
   <span class="status" id="status"></span>
   <button class="scan" id="scanBtn">Scan</button>
 </header>
 
+<div id="toolbar">
+  <input id="search" type="search" placeholder="Search filename or camera…" autocomplete="off">
+  <select id="kindFilter">
+    <option value="">All media</option>
+    <option value="photo">Photos</option>
+    <option value="video">Videos</option>
+  </select>
+  <label class="chk"><input type="checkbox" id="geoFilter"> Located only</label>
+</div>
+
 <main id="timeline"></main>
 <div id="map" class="hidden"></div>
+<div id="albums" class="hidden"></div>
 
 <div class="lb" id="lightbox"><span class="close" id="lbClose">&times;</span><div id="lbBody"></div></div>
 

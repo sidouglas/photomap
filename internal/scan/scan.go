@@ -24,6 +24,7 @@ type Status struct {
 	Added     int       `json:"added"`
 	Updated   int       `json:"updated"`
 	Skipped   int       `json:"skipped"`
+	Removed   int       `json:"removed"`
 	Errors    int       `json:"errors"`
 	Current   string    `json:"current,omitempty"`
 }
@@ -69,24 +70,51 @@ func (s *Scanner) run() {
 		log.Printf("scan: start row: %v", err)
 	}
 
-	err = filepath.WalkDir(s.library, func(path string, d fs.DirEntry, err error) error {
+	// Guard against pruning on a vanished/unmounted library: confirm the root
+	// is a readable directory before trusting "not seen" to mean "deleted".
+	rootOK := false
+	if fi, err := os.Stat(s.library); err == nil && fi.IsDir() {
+		rootOK = true
+	} else {
+		log.Printf("scan: library root not readable (%s): %v", s.library, err)
+		s.bump(func(st *Status) { st.Errors++ })
+	}
+
+	var rootErr bool
+	if rootOK {
+		err = filepath.WalkDir(s.library, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				if path == s.library { // couldn't read the root itself
+					rootErr = true
+				}
+				s.bump(func(st *Status) { st.Errors++ })
+				return nil // keep going past unreadable entries
+			}
+			if d.IsDir() {
+				return nil
+			}
+			kind, ok := media.Classify(path)
+			if !ok {
+				return nil
+			}
+			s.bump(func(st *Status) { st.Seen++; st.Current = path })
+			s.index(path, kind, runID)
+			return nil
+		})
 		if err != nil {
-			s.bump(func(st *Status) { st.Errors++ })
-			return nil // keep going past unreadable entries
+			log.Printf("scan: walk: %v", err)
 		}
-		if d.IsDir() {
-			return nil
+	}
+
+	// Prune rows for files that have disappeared — only after a clean walk of a
+	// readable root, so a transient unmount can't wipe the index.
+	if rootOK && !rootErr && err == nil {
+		if n, perr := s.db.PruneMissing(runID); perr != nil {
+			log.Printf("scan: prune: %v", perr)
+		} else if n > 0 {
+			log.Printf("scan: pruned %d missing file(s)", n)
+			s.bump(func(st *Status) { st.Removed += n })
 		}
-		kind, ok := media.Classify(path)
-		if !ok {
-			return nil
-		}
-		s.bump(func(st *Status) { st.Seen++; st.Current = path })
-		s.index(path, kind)
-		return nil
-	})
-	if err != nil {
-		log.Printf("scan: walk: %v", err)
 	}
 
 	st := s.Status()
@@ -98,7 +126,7 @@ func (s *Scanner) run() {
 		st.Seen, st.Added, st.Updated, st.Skipped, st.Errors)
 }
 
-func (s *Scanner) index(path string, kind media.Kind) {
+func (s *Scanner) index(path string, kind media.Kind, runID int64) {
 	info, err := os.Stat(path)
 	if err != nil {
 		s.bump(func(st *Status) { st.Errors++ })
@@ -111,6 +139,7 @@ func (s *Scanner) index(path string, kind media.Kind) {
 	// the stored mtime is persisted as unix seconds.
 	if prevMT, prevSize, found, err := s.db.StatOf(path); err == nil && found {
 		if prevSize == size && prevMT.Unix() == mtime.Unix() {
+			_ = s.db.Touch(path, runID) // mark seen so it isn't pruned
 			s.bump(func(st *Status) { st.Skipped++ })
 			return
 		}
@@ -173,9 +202,12 @@ func (s *Scanner) index(path string, kind media.Kind) {
 	if it.TakenAt.IsZero() {
 		it.TakenAt = mtime // fall back to file time
 	}
+	// Pin the recorded wall-clock to UTC so it displays identically everywhere
+	// (EXIF is zoneless; GoPro writes local time into the "UTC" field).
+	it.TakenAt = media.WallClockUTC(it.TakenAt)
 
 	_, _, found, _ := s.db.StatOf(path)
-	if err := s.db.Upsert(it); err != nil {
+	if err := s.db.Upsert(it, runID); err != nil {
 		s.bump(func(st *Status) { st.Errors++ })
 		return
 	}

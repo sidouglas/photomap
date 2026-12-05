@@ -47,6 +47,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/scan", s.handleScanStart)
 	mux.HandleFunc("GET /api/scan/status", s.handleScanStatus)
 
+	mux.HandleFunc("GET /api/albums", s.handleAlbumList)
+	mux.HandleFunc("POST /api/albums", s.handleAlbumCreate)
+	mux.HandleFunc("GET /api/albums/{id}", s.handleAlbumGet)
+	mux.HandleFunc("DELETE /api/albums/{id}", s.handleAlbumDelete)
+	mux.HandleFunc("POST /api/albums/{id}/items", s.handleAlbumAddItems)
+	mux.HandleFunc("DELETE /api/albums/{id}/items/{mediaId}", s.handleAlbumRemoveItem)
+
 	// SPA + static assets from the embedded web dir.
 	mux.Handle("/", http.FileServer(http.FS(s.webFS)))
 	return mux
@@ -55,10 +62,12 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	f := store.ListFilter{
-		Query:  q.Get("q"),
-		HasGeo: q.Get("geo") == "1",
-		Limit:  atoiDefault(q.Get("limit"), 200),
-		Offset: atoiDefault(q.Get("offset"), 0),
+		Query:   q.Get("q"),
+		HasGeo:  q.Get("geo") == "1",
+		Kind:    media.Kind(q.Get("kind")),
+		AlbumID: int64(atoiDefault(q.Get("album"), 0)),
+		Limit:   atoiDefault(q.Get("limit"), 200),
+		Offset:  atoiDefault(q.Get("offset"), 0),
 	}
 	if v := q.Get("from"); v != "" {
 		if t, err := time.Parse(time.RFC3339, v); err == nil {
@@ -195,6 +204,79 @@ func (s *Server) handleScanStart(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleScanStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, s.scanner.Status())
+}
+
+// --- albums ---
+
+func (s *Server) handleAlbumList(w http.ResponseWriter, r *http.Request) {
+	albums, err := s.db.ListAlbums()
+	if err != nil {
+		httpError(w, err)
+		return
+	}
+	writeJSON(w, albums)
+}
+
+func (s *Server) handleAlbumCreate(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Name) == "" {
+		http.Error(w, "name required", http.StatusBadRequest)
+		return
+	}
+	id, err := s.db.CreateAlbum(strings.TrimSpace(body.Name))
+	if err != nil {
+		httpError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"id": id, "name": body.Name})
+}
+
+func (s *Server) handleAlbumGet(w http.ResponseWriter, r *http.Request) {
+	id := pathInt(r, "id")
+	album, err := s.db.GetAlbum(id)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	writeJSON(w, album)
+}
+
+func (s *Server) handleAlbumDelete(w http.ResponseWriter, r *http.Request) {
+	if err := s.db.DeleteAlbum(pathInt(r, "id")); err != nil {
+		httpError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true})
+}
+
+func (s *Server) handleAlbumAddItems(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		MediaIDs []int64 `json:"media_ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.MediaIDs) == 0 {
+		http.Error(w, "media_ids required", http.StatusBadRequest)
+		return
+	}
+	if err := s.db.AddToAlbum(pathInt(r, "id"), body.MediaIDs); err != nil {
+		httpError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "added": len(body.MediaIDs)})
+}
+
+func (s *Server) handleAlbumRemoveItem(w http.ResponseWriter, r *http.Request) {
+	if err := s.db.RemoveFromAlbum(pathInt(r, "id"), pathInt(r, "mediaId")); err != nil {
+		httpError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true})
+}
+
+func pathInt(r *http.Request, name string) int64 {
+	n, _ := strconv.ParseInt(r.PathValue(name), 10, 64)
+	return n
 }
 
 // buildThumb writes a thumbnail for it into dst. Photos decode in pure Go;

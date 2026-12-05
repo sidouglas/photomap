@@ -30,15 +30,19 @@ Early. Milestones:
 - [x] **M3** — **GoPro GPMF GPS** extraction (the headline: GoPro footage on the map).
   GPS5 validated end-to-end against GoPro's real hero5 sample (matches exiftool).
   GPS9 (Hero11+) is parsed and unit-tested, but **not yet verified on a real clip**.
-- [ ] **M4** — albums + search.
+- [x] **M4** — manual albums (create / add / remove / delete), search + filters
+  (text, photo/video, located-only), deleted-file pruning, timezone-stable dates.
 - [ ] **M5** — package + DSM Task Scheduler deploy.
 
-### Known issues (parked)
+### Notes
 
-- **GoPro timestamps.** GoPro writes *local* time into the MP4 `creation_time`
-  (fake-UTC), while GPMF carries true UTC — they differ by the camera's timezone
-  offset. `taken_at` handling will be settled in M4 before date filters are built.
-- Deleted files aren't pruned from the index yet (planned for M4).
+- **Capture times are timezone-naive.** EXIF has no zone and GoPro writes *local*
+  time into the MP4 `creation_time` (fake-UTC), so PhotoMap pins each recorded
+  wall-clock to UTC and renders it without conversion — a photo taken at 10:00
+  always shows 10:00, in any viewer's timezone.
+- **Pruning is guarded.** Missing files are removed from the index only after a
+  clean walk of a readable library root (so a transient unmount can't wipe it),
+  and manual geotags are never pruned.
 
 ## Run (development)
 

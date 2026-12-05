@@ -94,3 +94,15 @@ var playableCodecs = map[string]bool{
 func BrowserPlayable(codec string) bool {
 	return playableCodecs[strings.ToLower(codec)]
 }
+
+// WallClockUTC reinterprets t's wall-clock components as UTC, discarding the
+// zone. Capture timestamps are timezone-naive in practice — EXIF has no zone,
+// and GoPro writes *local* time into the MP4 "UTC" field — so we pin the
+// recorded numbers to UTC and render them without conversion. That way a photo
+// taken at 10:00 always shows 10:00, whatever timezone the viewer is in.
+func WallClockUTC(t time.Time) time.Time {
+	if t.IsZero() {
+		return t
+	}
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), 0, time.UTC)
+}
