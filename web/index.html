@@ -61,6 +61,7 @@
   .btn { background:var(--line); color:var(--fg); border:0; padding:6px 12px; border-radius:7px;
          cursor:pointer; font-size:13px; }
   .btn.danger { color:#ff6b6b; }
+  .btn.active { background:var(--accent); color:#fff; }
   /* add-to-album panel in lightbox */
   .lb .addpanel { position:absolute; top:14px; left:18px; background:var(--panel); border:1px solid var(--line);
                   border-radius:10px; padding:8px; min-width:200px; max-height:60vh; overflow:auto; }
@@ -98,7 +99,12 @@
         align-items:center; justify-content:center; }
   .lb.open { display:flex; }
   .lb img, .lb video { max-width:94vw; max-height:92vh; }
-  .lb .close { position:absolute; top:14px; right:18px; font-size:28px; color:#fff; cursor:pointer; }
+  .lb .close { position:absolute; top:14px; right:18px; font-size:28px; color:#fff; cursor:pointer; z-index:2; }
+  .lb .nav { position:absolute; top:50%; transform:translateY(-50%); font-size:48px; color:#fff;
+             cursor:pointer; user-select:none; padding:0 14px; opacity:.7; z-index:2; }
+  .lb .nav:hover { opacity:1; }
+  .lb .nav.prev { left:8px; } .lb .nav.next { right:8px; }
+  .lb .nav.hidden { display:none; }
   .hidden { display:none !important; }
 </style>
 </head>
@@ -129,7 +135,12 @@
 <div id="map" class="hidden"></div>
 <div id="albums" class="hidden"></div>
 
-<div class="lb" id="lightbox"><span class="close" id="lbClose">&times;</span><div id="lbBody"></div></div>
+<div class="lb" id="lightbox">
+  <span class="close" id="lbClose">&times;</span>
+  <span class="nav prev" id="lbPrev">&#8249;</span>
+  <span class="nav next" id="lbNext">&#8250;</span>
+  <div id="lbBody"></div>
+</div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"
         integrity="sha512-puJW3E/qXDqYp9IfhAI54BJEaWIfloJ7JWs7OeD5i6ruC9JZL1gERT1wjtwXFlh7CjE7ZJ+/vcRZRkIYIb6p4g=="

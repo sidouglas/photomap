@@ -6,19 +6,48 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 
 const views = { timeline: $("#timeline"), map: $("#map"), albums: $("#albums") };
 let mapInited = false;
+const state = { album: null };
 
-// ---- view switching ----
-function showView(v) {
+// ---- hash routing (shareable/linkable URLs) ----
+//   #/           timeline        #/album/<id>   one album
+//   #/map        map             #/photo/<id>   open an item (over the base view)
+//   #/albums     album list
+let currentBase = "timeline";
+let baseHash = "#/";             // where closing the viewer returns to
+let timelineItems = [];          // flat list backing prev/next in the timeline
+let albumItems = [];             // ditto within an album
+
+function activateView(v) {
+  currentBase = v;
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.view === v));
   for (const k of Object.keys(views)) views[k].classList.toggle("hidden", k !== v);
   $("#toolbar").classList.toggle("hidden", v !== "timeline");
   if (v === "map") initMap();
-  if (v === "albums" && !state.album) renderAlbumList();
 }
-document.querySelectorAll(".tab").forEach((t) =>
-  t.addEventListener("click", () => { state.album = null; showView(t.dataset.view); }));
 
-const state = { album: null };
+function route() {
+  const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+  const [a, b] = parts;
+  if (a === "photo" && b) {
+    // Open the item over whatever base is showing (default: timeline on a cold link).
+    if (!(lb.classList.contains("open") && currentItem && String(currentItem.id) === b)) {
+      openItemById(b);
+    }
+    return;
+  }
+  if (lb.classList.contains("open")) closeLightboxUI();
+  if (a === "map") activateView("map");
+  else if (a === "album" && b) { activateView("albums"); openAlbum(b); }
+  else if (a === "albums") { activateView("albums"); renderAlbumList(); }
+  else { activateView("timeline"); }
+  baseHash = location.hash || "#/";
+}
+
+document.querySelectorAll(".tab").forEach((t) =>
+  t.addEventListener("click", () => {
+    state.album = null;
+    location.hash = t.dataset.view === "timeline" ? "#/" : "#/" + t.dataset.view;
+  }));
 
 // ---- shared helpers ----
 function dayLabel(ts) {
@@ -64,7 +93,7 @@ function cell(it, ctx) {
     rm.addEventListener("click", (e) => { e.stopPropagation(); ctx.onRemove(it, c); });
     c.appendChild(rm);
   }
-  c.addEventListener("click", () => openLightbox(it));
+  c.addEventListener("click", () => openLightbox(it, ctx && ctx.list));
   return c;
 }
 
@@ -104,6 +133,7 @@ function timelineParams() {
 
 function resetTimeline() {
   Object.assign(tl, { offset: 0, loading: false, done: false, group: { key: null, grid: null } });
+  timelineItems = [];
   views.timeline.innerHTML = `<div id="sentinel"></div>`;
   observeSentinel();
   loadMore();
@@ -122,7 +152,8 @@ async function loadMore() {
     views.timeline.innerHTML = `<div class="empty">${q ? "No matches." : "No media indexed yet.<br>Click <b>Scan</b> to index your library."}</div>`;
     return;
   }
-  appendGrouped(views.timeline, items, tl.group);
+  timelineItems.push(...items);
+  appendGrouped(views.timeline, items, tl.group, { list: timelineItems });
   tl.loading = false;
 }
 
@@ -174,7 +205,7 @@ async function renderAlbumList() {
     card.className = "albCard";
     const cover = a.cover_id ? `<img class="cover" src="/api/thumb/${a.cover_id}">` : `<div class="cover"></div>`;
     card.innerHTML = `${cover}<div class="meta"><div class="name">${esc(a.name)}</div><div class="cnt">${a.count} item${a.count === 1 ? "" : "s"}</div></div>`;
-    card.addEventListener("click", () => openAlbum(a.id));
+    card.addEventListener("click", () => { location.hash = "#/album/" + a.id; });
     grid.appendChild(card);
   }
 }
@@ -191,19 +222,21 @@ async function openAlbum(id) {
       <button class="btn danger" id="delAlbum">Delete album</button>
     </div>
     <div id="albumItems"></div>`;
-  el.querySelector(".back").onclick = () => renderAlbumList();
+  el.querySelector(".back").onclick = () => { location.hash = "#/albums"; };
   el.querySelector("#delAlbum").onclick = async () => {
     await fetch(`/api/albums/${album.id}`, { method: "DELETE" });
-    renderAlbumList();
+    location.hash = "#/albums";
   };
   const container = el.querySelector("#albumItems");
   const items = await api(`/api/media?album=${album.id}&limit=1000`);
+  albumItems = items;
   if (!items.length) {
     container.innerHTML = `<div class="empty" style="margin-top:6vh">Empty. Open a photo and use “Add to album”.</div>`;
     return;
   }
   const group = { key: null, grid: null };
   appendGrouped(container, items, group, {
+    list: items,
     onRemove: async (it, cellEl) => {
       await fetch(`/api/albums/${album.id}/items/${it.id}`, { method: "DELETE" });
       cellEl.remove();
@@ -213,15 +246,48 @@ async function openAlbum(id) {
 
 // ---- lightbox ----
 const lb = $("#lightbox"), lbBody = $("#lbBody");
-let currentItem = null;
+let currentItem = null, lbList = [], lbIndex = -1;
 $("#lbClose").addEventListener("click", closeLightbox);
+$("#lbPrev").addEventListener("click", (e) => { e.stopPropagation(); lbNav(-1); });
+$("#lbNext").addEventListener("click", (e) => { e.stopPropagation(); lbNav(1); });
 lb.addEventListener("click", (e) => { if (e.target === lb) closeLightbox(); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeLightbox(); });
+document.addEventListener("keydown", (e) => {
+  if (!lb.classList.contains("open")) return;
+  if (e.key === "Escape") closeLightbox();
+  else if (e.key === "ArrowLeft") lbNav(-1);
+  else if (e.key === "ArrowRight") lbNav(1);
+});
 
-function openLightbox(it) {
+// Resolve a #/photo/<id> link to an item, preferring the current view's list so
+// prev/next works; falls back to fetching a single item for a cold share link.
+async function openItemById(id) {
+  const list = currentBase === "albums" && albumItems.length ? albumItems : timelineItems;
+  let it = list.find((x) => String(x.id) === String(id));
+  if (it) return openLightbox(it, list);
+  it = await api(`/api/media/${id}`);
+  if (it && it.id) openLightbox(it, [it]);
+}
+
+function lbNav(delta) {
+  if (lbIndex < 0) return;
+  const ni = lbIndex + delta;
+  if (ni >= 0 && ni < lbList.length) openLightbox(lbList[ni], lbList);
+}
+
+function openLightbox(it, list) {
+  if (list) lbList = list;
+  lbIndex = lbList.findIndex((x) => x.id === it.id);
+  if (lbIndex < 0) { lbList = [it]; lbIndex = 0; }
   currentItem = it;
+
+  const target = `#/photo/${it.id}`;        // shareable, linkable URL
+  if (location.hash !== target) location.hash = target;
+
   lbBody.innerHTML = "";
   lb.classList.add("open");
+  $("#lbPrev").classList.toggle("hidden", lbIndex <= 0);
+  $("#lbNext").classList.toggle("hidden", lbIndex >= lbList.length - 1);
+
   if (it.kind === "photo") {
     const img = document.createElement("img");
     img.src = `/api/file/${it.id}`;
@@ -235,6 +301,9 @@ function openLightbox(it) {
   actions.querySelector("#infoBtn").addEventListener("click", (e) => { e.stopPropagation(); toggleInfo(); });
   actions.querySelector("#addAlbumBtn").addEventListener("click", (e) => { e.stopPropagation(); toggleAddPanel(); });
   lbBody.appendChild(actions);
+
+  if (infoOpen) showInfo();   // keep the info panel open across items
+  updateInfoBtn();
 }
 
 function fmtSize(b) {
@@ -251,15 +320,35 @@ function fmtDateTime(ts) {
   });
 }
 
-async function toggleInfo() {
-  const existing = lbBody.querySelector(".infopanel");
-  if (existing) { existing.remove(); return; }
-  const m = await api(`/api/media/${currentItem.id}/meta`);
+let infoOpen = false; // persists across items so navigating keeps the panel open
+
+function toggleInfo() {
+  infoOpen = !infoOpen;
+  if (infoOpen) showInfo(); else hideInfo();
+  updateInfoBtn();
+}
+
+async function showInfo() {
+  if (!currentItem || lbBody.querySelector(".infopanel")) return;
+  const wantId = currentItem.id;
+  const m = await api(`/api/media/${wantId}/meta`);
+  // Guard against a fast navigation that changed the item mid-fetch.
+  if (!infoOpen || !currentItem || currentItem.id !== m.id) return;
   const panel = document.createElement("div");
   panel.className = "infopanel";
   panel.addEventListener("click", (e) => e.stopPropagation());
   panel.innerHTML = renderInfo(m);
   lbBody.appendChild(panel);
+}
+
+function hideInfo() {
+  const p = lbBody.querySelector(".infopanel");
+  if (p) p.remove();
+}
+
+function updateInfoBtn() {
+  const b = lbBody.querySelector("#infoBtn");
+  if (b) b.classList.toggle("active", infoOpen);
 }
 
 function renderInfo(m) {
@@ -289,7 +378,12 @@ function renderInfo(m) {
   }
   return html;
 }
-function closeLightbox() { lb.classList.remove("open"); lbBody.innerHTML = ""; currentItem = null; }
+function closeLightbox() {
+  // Navigate back to the base view so the URL stays correct and shareable.
+  if (location.hash.startsWith("#/photo/")) location.hash = baseHash || "#/";
+  else closeLightboxUI();
+}
+function closeLightboxUI() { lb.classList.remove("open"); lbBody.innerHTML = ""; currentItem = null; }
 
 function playWithFallback(it, sources) {
   let i = 0;
@@ -384,5 +478,7 @@ async function pollScan() {
 }
 
 // ---- boot ----
+window.addEventListener("hashchange", route);
 resetTimeline();
+route();        // apply the initial URL (deep link / shared link)
 pollScan();
