@@ -57,27 +57,7 @@ so your footage lands on the map alongside your photos. All in pure Go, no exter
 - **Shareable URLs** — every view and open item is linkable (`#/map`, `#/album/5`,
   `#/photo/123`).
 
-## Status
-
-Working and validated on a real phone/GoPro library; the remaining step is the on-NAS
-deploy. Milestones:
-
-- [x] **M1** — read-only scan, SQLite index, EXIF (date/GPS/camera/orientation),
-  lazy disk-cached thumbnails, timeline + Leaflet map UI, range-streamed originals.
-- [x] **M2** — video metadata (`ffprobe`), video thumbnails (ffmpeg / GoPro `.THM`),
-  HEVC playback with `.LRV` proxy fallback, Android-video GPS on the map, marker
-  clustering, infinite-scroll timeline.
-- [x] **M3** — **GoPro GPMF GPS** extraction (the headline: GoPro footage on the map).
-  GPS5 validated end-to-end against GoPro's real hero5 sample (matches exiftool).
-  GPS9 (Hero11+) is parsed and unit-tested, but **not yet verified on a real clip**.
-- [x] **M4** — manual albums (create / add / remove / delete), search + filters
-  (text, photo/video, located-only), deleted-file pruning, timezone-stable dates.
-- [x] **M5** — packaging: static ARM64/AMD64 cross-build, DSM launcher + Task
-  Scheduler guide ([deploy/DEPLOY.md](deploy/DEPLOY.md)), `make bundle`. Validated by
-  running the real linux/arm64 binary in a container (boots, serves, indexes photos
-  with no ffmpeg). On-device ffmpeg + first real-library run still pending NAS access.
-
-### Notes
+## Notes
 
 - **Capture times are timezone-naive.** EXIF has no zone and GoPro writes *local*
   time into the MP4 `creation_time` (fake-UTC), so PhotoMap pins each recorded
@@ -106,3 +86,9 @@ Flags (or `PHOTOMAP_LIBRARY` / `PHOTOMAP_CACHE` / `PHOTOMAP_ADDR` / `PHOTOMAP_DB
 | `-cache` | `./data` | writable dir for the SQLite DB + thumbnail cache |
 | `-addr` | `:8080` | listen address |
 | `-db` | `<cache>/photomap.db` | SQLite file path |
+
+## Deploy to a Synology NAS (no Docker)
+
+`make bundle` builds a ready-to-copy tarball; [deploy/DEPLOY.md](deploy/DEPLOY.md) walks
+through copying it over, pointing `-library` at `/volume1/photo`, and running it at boot
+via DSM Task Scheduler.
