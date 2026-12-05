@@ -208,7 +208,14 @@ func (s *Scanner) index(path string, kind media.Kind, runID int64) {
 	}
 
 	if it.TakenAt.IsZero() {
-		it.TakenAt = mtime // fall back to file time
+		// No EXIF/container date (e.g. WhatsApp strips it) — try the date in the
+		// filename before falling back to the file's mtime.
+		if t, ok := media.DateFromFilename(filepath.Base(path)); ok {
+			it.TakenAt = t
+		}
+	}
+	if it.TakenAt.IsZero() {
+		it.TakenAt = mtime // last resort: file time
 	}
 	// Pin the recorded wall-clock to UTC so it displays identically everywhere
 	// (EXIF is zoneless; GoPro writes local time into the "UTC" field).

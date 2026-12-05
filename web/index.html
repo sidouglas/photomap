@@ -67,6 +67,16 @@
   .lb .addpanel .row { padding:7px 9px; border-radius:6px; cursor:pointer; color:var(--fg); font-size:14px; }
   .lb .addpanel .row:hover { background:var(--line); }
   .lb .lbActions { position:absolute; bottom:18px; left:50%; transform:translateX(-50%); display:flex; gap:8px; }
+  .lb .infopanel { position:absolute; top:0; right:0; height:100%; width:320px; max-width:85vw;
+                   background:var(--panel); border-left:1px solid var(--line); padding:20px 18px;
+                   overflow-y:auto; box-shadow:-8px 0 24px rgba(0,0,0,.4); }
+  .lb .infopanel .ihead { font-size:12px; text-transform:uppercase; letter-spacing:.5px; color:var(--muted);
+                          margin:18px 0 8px; }
+  .lb .infopanel .ihead:first-child { margin-top:0; }
+  .lb .infopanel .irow { display:flex; gap:10px; padding:4px 0; font-size:13px; align-items:baseline; }
+  .lb .infopanel .irow .k { color:var(--muted); min-width:92px; flex:0 0 92px; }
+  .lb .infopanel .irow .v { color:var(--fg); word-break:break-word; }
+  .lb .infopanel a { color:var(--accent); }
   .daygroup h2 { font-size:14px; color:var(--muted); font-weight:600; margin:18px 4px 8px; }
   .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:4px; }
   .cell { position:relative; aspect-ratio:1/1; background:var(--line); border-radius:6px;

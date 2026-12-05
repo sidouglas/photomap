@@ -231,9 +231,63 @@ function openLightbox(it) {
   }
   const actions = document.createElement("div");
   actions.className = "lbActions";
-  actions.innerHTML = `<button class="btn" id="addAlbumBtn">+ Add to album</button>`;
+  actions.innerHTML = `<button class="btn" id="infoBtn">ⓘ Info</button><button class="btn" id="addAlbumBtn">+ Add to album</button>`;
+  actions.querySelector("#infoBtn").addEventListener("click", (e) => { e.stopPropagation(); toggleInfo(); });
   actions.querySelector("#addAlbumBtn").addEventListener("click", (e) => { e.stopPropagation(); toggleAddPanel(); });
   lbBody.appendChild(actions);
+}
+
+function fmtSize(b) {
+  if (!b) return "";
+  const u = ["B", "KB", "MB", "GB"];
+  let i = 0;
+  while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+  return `${b.toFixed(i ? 1 : 0)} ${u[i]}`;
+}
+function fmtDateTime(ts) {
+  return new Date(ts).toLocaleString(undefined, {
+    weekday: "short", year: "numeric", month: "short", day: "numeric",
+    hour: "2-digit", minute: "2-digit", timeZone: "UTC",
+  });
+}
+
+async function toggleInfo() {
+  const existing = lbBody.querySelector(".infopanel");
+  if (existing) { existing.remove(); return; }
+  const m = await api(`/api/media/${currentItem.id}/meta`);
+  const panel = document.createElement("div");
+  panel.className = "infopanel";
+  panel.addEventListener("click", (e) => e.stopPropagation());
+  panel.innerHTML = renderInfo(m);
+  lbBody.appendChild(panel);
+}
+
+function renderInfo(m) {
+  const row = (k, v) => v ? `<div class="irow"><span class="k">${k}</span><span class="v">${esc(String(v))}</span></div>` : "";
+  const mp = m.width && m.height ? ` (${(m.width * m.height / 1e6).toFixed(1)} MP)` : "";
+  let html = `<div class="ihead">Details</div>`;
+  html += row("File", m.filename);
+  html += row("Taken", fmtDateTime(m.taken_at));
+  html += row("Type", m.kind === "video" ? "Video" : "Photo");
+  if (m.width) html += row("Dimensions", `${m.width} × ${m.height}${mp}`);
+  if (m.kind === "video" && m.duration) html += row("Duration", fmtDur(m.duration));
+  if (m.codec) html += row("Codec", m.codec);
+  html += row("Size", fmtSize(m.size));
+
+  const cam = [m.camera_make, m.camera_model].filter(Boolean).join(" ");
+  if (cam || (m.details && m.details.length)) {
+    html += `<div class="ihead">Camera</div>`;
+    html += row("Camera", cam);
+    for (const d of (m.details || [])) html += row(d.label, d.value);
+  }
+
+  if (m.lat != null) {
+    html += `<div class="ihead">Location</div>`;
+    html += row("Coordinates", `${m.lat.toFixed(5)}, ${m.lon.toFixed(5)}`);
+    html += row("Source", m.geo_source === "manual" ? "Set manually" : "From file");
+    html += `<div class="irow"><span class="k"></span><span class="v"><a href="https://www.openstreetmap.org/?mlat=${m.lat}&mlon=${m.lon}#map=15/${m.lat}/${m.lon}" target="_blank" rel="noreferrer">Open in OpenStreetMap ↗</a></span></div>`;
+  }
+  return html;
 }
 function closeLightbox() { lb.classList.remove("open"); lbBody.innerHTML = ""; currentItem = null; }
 

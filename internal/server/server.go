@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"photomap/internal/exifmeta"
 	"photomap/internal/media"
 	"photomap/internal/scan"
 	"photomap/internal/store"
@@ -41,6 +42,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/media", s.handleList)
 	mux.HandleFunc("GET /api/media/{id}", s.handleItem)
+	mux.HandleFunc("GET /api/media/{id}/meta", s.handleItemMeta)
 	mux.HandleFunc("GET /api/map", s.handleMap)
 	mux.HandleFunc("GET /api/thumb/{id}", s.handleThumb)
 	mux.HandleFunc("GET /api/file/{id}", s.handleFile)
@@ -94,6 +96,29 @@ func (s *Server) handleItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, it)
+}
+
+// handleItemMeta returns the item plus extended EXIF details (for the info
+// panel). Details are read on demand so the index stays small.
+func (s *Server) handleItemMeta(w http.ResponseWriter, r *http.Request) {
+	it, err := s.lookup(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	var details []exifmeta.KV
+	if it.Kind == media.KindPhoto {
+		details = exifmeta.ReadDetails(it.Path)
+	}
+	writeJSON(w, struct {
+		media.Item
+		Filename string        `json:"filename"`
+		Details  []exifmeta.KV `json:"details"`
+	}{
+		Item:     it,
+		Filename: filepath.Base(it.Path),
+		Details:  details,
+	})
 }
 
 func (s *Server) handleMap(w http.ResponseWriter, r *http.Request) {

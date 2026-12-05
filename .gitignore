@@ -3,3 +3,6 @@ sample/
 dist/
 /photomap
 *.tmp
+
+# macOS
+.DS_Store
