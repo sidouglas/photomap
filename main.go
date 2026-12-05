@@ -42,12 +42,13 @@ func main() {
 		log.Fatalf("web fs: %v", err)
 	}
 
+	// ffmpeg is now OPTIONAL — used only for non-GoPro video thumbnail frames.
+	// All metadata and GoPro GPS come from the pure-Go MP4 reader.
 	ffmpeg := ffbin.Resolve(cfg.FFmpeg, "ffmpeg")
-	ffprobe := ffbin.Resolve(cfg.FFprobe, "ffprobe")
-	log.Printf("photomap: ffmpeg=%s (%s) ffprobe=%s (%s)",
-		ffmpeg, okText(ffbin.Available(ffmpeg)), ffprobe, okText(ffbin.Available(ffprobe)))
+	log.Printf("photomap: ffmpeg=%s (%s; optional, video thumbnails only)",
+		ffmpeg, okText(ffbin.Available(ffmpeg)))
 
-	sc := scan.New(db, cfg.LibraryPath, ffmpeg, ffprobe)
+	sc := scan.New(db, cfg.LibraryPath)
 	srv := server.New(db, sc, cfg.CachePath, ffmpeg, webFS)
 
 	log.Printf("photomap: library=%s cache=%s listening on %s", cfg.LibraryPath, cfg.CachePath, cfg.Addr)

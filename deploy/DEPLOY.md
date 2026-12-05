@@ -2,8 +2,10 @@
 
 The DS220j can't practically run Docker (512 MB RAM), so PhotoMap ships as a single
 static binary you run via DSM's **Task Scheduler**. The binary has **no glibc
-dependency**, so it runs on any DSM 7 ARM64 model as-is. Only `ffmpeg`/`ffprobe`
-(used for video thumbnails + metadata) need to be provided — photos work without them.
+dependency**, so it runs on any DSM 7 ARM64 model as-is, with **no external tools
+required**: photos, video metadata, and GoPro/Android GPS are all handled in pure Go.
+`ffmpeg` is **optional** — it's used only to render thumbnail frames for non-GoPro
+videos. You can skip it entirely and everything else (including the map) still works.
 
 ## 0. Prerequisites
 
@@ -28,10 +30,13 @@ cd /volume1/apps && tar xzf photomap-ds220j.tar.gz && cd photomap-ds220j
 
 You now have: `photomap` (the binary), `run.sh`, `config.env.example`, this guide.
 
-## 2. Get ffmpeg + ffprobe onto the NAS
+## 2. (Optional) Get ffmpeg onto the NAS — only for non-GoPro video thumbnails
 
-PhotoMap looks for `ffmpeg`/`ffprobe` **next to the binary first**, then on `PATH`.
-First check what the box is:
+**You can skip this whole step.** Without ffmpeg, photos and videos still index, the
+map still works (GoPro + Android GPS are read in pure Go), and GoPro videos even get a
+thumbnail from their `.THM` sidecar. ffmpeg only adds poster-frame thumbnails for other
+videos. If you want those: PhotoMap looks for `ffmpeg` **next to the binary first**, then
+on `PATH`. Check what the box is:
 
 ```sh
 uname -m            # expect: aarch64
@@ -63,8 +68,9 @@ is **2.28 or newer**, a glibc build works (e.g. BtbN's `linuxarm64`); if older, 
 ./ffmpeg -version      # must print a version, not "cannot execute" / "not found"
 ```
 
-> If you skip this step, PhotoMap still runs — photos index and get thumbnails fine —
-> but videos won't get thumbnails or GPS. The startup log will say `ffmpeg MISSING`.
+> If you skip this step, PhotoMap still runs fully — photos and videos index, GPS and the
+> map work, GoPro videos get a `.THM` thumbnail. Only non-GoPro videos miss a thumbnail
+> (they show a play glyph). The startup log will say `ffmpeg MISSING` — that's expected.
 
 ## 3. Configure
 
@@ -78,7 +84,7 @@ vi config.env         # set LIBRARY (e.g. /volume1/photo), ADDR (e.g. :8080)
 ```sh
 sh run.sh &
 sleep 2
-tail -n 5 photomap.log          # should show "ffmpeg=... (ok)" and "listening on :8080"
+tail -n 5 photomap.log          # should show "listening on :8080" (ffmpeg ok OR MISSING — both fine)
 curl -s localhost:8080/api/scan/status
 ```
 

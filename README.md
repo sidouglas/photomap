@@ -14,8 +14,10 @@ container stack. Just one native binary that sips memory.
 - **Read-only** on your library. Geotags are stored in the DB only; originals are never
   modified. A `geo_source` flag (`file` | `manual`) means a rescan never clobbers a manual
   location you set.
-- **Photo thumbnails in pure Go** (orientation-corrected, memory-bounded); **ffmpeg** is
-  used only for video.
+- **Pure-Go throughout, ffmpeg optional.** Photo EXIF, photo thumbnails, **video
+  metadata** (MP4 container parse), and **GoPro GPS** (GPMF telemetry, read straight from
+  the `gpmd` track) are all pure Go — no external tools. `ffmpeg` is used **only** to
+  generate thumbnail frames for non-GoPro videos; without it, everything else still works.
 - **Manual scan**, **LAN only** — no background watcher, light on the box.
 
 ## Status
