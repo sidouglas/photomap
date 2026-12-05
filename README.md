@@ -24,7 +24,9 @@ Early. Milestones:
 
 - [x] **M1** — read-only scan, SQLite index, EXIF (date/GPS/camera/orientation),
   lazy disk-cached thumbnails, timeline + Leaflet map UI, range-streamed originals.
-- [ ] **M2** — video metadata (`ffprobe`), video thumbnails, HEVC handling.
+- [x] **M2** — video metadata (`ffprobe`), video thumbnails (ffmpeg / GoPro `.THM`),
+  HEVC playback with `.LRV` proxy fallback, Android-video GPS on the map, marker
+  clustering, infinite-scroll timeline.
 - [ ] **M3** — **GoPro GPMF GPS** extraction (the headline: GoPro footage on the map).
 - [ ] **M4** — albums + search.
 - [ ] **M5** — package + DSM Task Scheduler deploy.
