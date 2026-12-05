@@ -1,28 +1,66 @@
 # PhotoMap
 
-A lean, self-hosted photo/video browser — a Google-Photos-style **timeline + map** you
-can run on a low-powered NAS. Built because Synology Photos won't geotag or map **video**,
-and Immich needs far more RAM than a value-tier NAS has.
+**A better way to *view* the photo library you already keep on your Synology NAS.**
 
-**Target:** Synology **DS220j** (Realtek RTD1296, ARM64, 512 MB RAM) — so no Docker, no
-container stack. Just one native binary that sips memory.
+Keep using **Synology Photos** for what it's good at — uploading and backing up photos and
+videos from your phone. Point **PhotoMap** at the exact same folders to get the experience
+Synology Photos doesn't: a Google-Photos-style **timeline**, a **map with your videos on
+it**, albums, search, and a rich metadata view. PhotoMap never touches your files — it's a
+read-only companion viewer, not another library to migrate into.
+
+It's built to run on a **low-powered NAS** (developed for a Synology **DS220j** — Realtek
+RTD1296, ARM64, 512 MB RAM), where Immich is far too heavy. No Docker, no container stack:
+just one native binary that sips memory.
+
+## How it fits with Synology Photos
+
+```
+  phone ──(upload/backup)──▶  Synology Photos  ──▶  /volume1/photo  ◀──(read-only)── PhotoMap
+                                                     (your files, as-is)              (the viewer)
+```
+
+- **Synology Photos stays your uploader/manager.** PhotoMap just **deep-scans the folder
+  tree it already maintains** (`/volume1/photo`, or a user's `Photos`), however it's nested.
+- It **rides Synology's structure** — recursive scan, read-only, and it knows to skip
+  Synology's own system folders (`@eaDir` thumbnail caches, `#recycle`, …) so your library
+  isn't polluted with junk.
+- **Your originals are never modified or moved.** Geotags you add by hand live in PhotoMap's
+  own DB (a `geo_source` flag keeps a rescan from ever clobbering them).
+
+## The headline: video on the map
+
+Synology Photos won't geotag or map **video**. PhotoMap reads the GPS out of your clips —
+**GoPro** (the GPMF telemetry track) and **Android/phone** video (the MP4 location atom) —
+so your footage lands on the map alongside your photos. All in pure Go, no external tools.
 
 ## Design
 
-- **Single Go binary**, cross-compiled to `linux/arm64`, with the web UI embedded.
+- **Single Go binary**, cross-compiled to `linux/arm64`, web UI embedded.
 - **Pure-Go SQLite** (`modernc.org/sqlite`) — no cgo, no C toolchain to cross-compile.
-- **Read-only** on your library. Geotags are stored in the DB only; originals are never
-  modified. A `geo_source` flag (`file` | `manual`) means a rescan never clobbers a manual
-  location you set.
-- **Pure-Go throughout, ffmpeg optional.** Photo EXIF, photo thumbnails, **video
-  metadata** (MP4 container parse), and **GoPro GPS** (GPMF telemetry, read straight from
-  the `gpmd` track) are all pure Go — no external tools. `ffmpeg` is used **only** to
-  generate thumbnail frames for non-GoPro videos; without it, everything else still works.
+- **Read-only** on your library; geotags are DB-only.
+- **Pure-Go throughout, ffmpeg optional.** Photo EXIF, photo thumbnails, **video metadata**
+  (MP4 container parse) and **GoPro/phone GPS** are all pure Go — no external tools. `ffmpeg`
+  is used **only** to make thumbnail frames for non-GoPro videos; without it, everything
+  else (including GPS and the map) still works.
 - **Manual scan**, **LAN only** — no background watcher, light on the box.
+
+## What you get
+
+- **Timeline** — date-grouped, infinite-scroll grid; stable timezone-independent dates
+  (even for metadata-stripped files like WhatsApp, where the date is read from the filename).
+- **Map** — clustered pins for photos **and** videos; click through to the item.
+- **Viewer** — full photo / HEVC-aware video playback, prev/next (arrows + ←/→), and a
+  Synology-style **info panel** (date, dimensions, camera, aperture/shutter/ISO/lens,
+  location) that stays pinned as you browse.
+- **Albums** — create, add/remove, delete.
+- **Search & filters** — filename/camera text, photo/video, located-only.
+- **Shareable URLs** — every view and open item is linkable (`#/map`, `#/album/5`,
+  `#/photo/123`).
 
 ## Status
 
-Early. Milestones:
+Working and validated on a real phone/GoPro library; the remaining step is the on-NAS
+deploy. Milestones:
 
 - [x] **M1** — read-only scan, SQLite index, EXIF (date/GPS/camera/orientation),
   lazy disk-cached thumbnails, timeline + Leaflet map UI, range-streamed originals.
@@ -48,6 +86,9 @@ Early. Milestones:
 - **Pruning is guarded.** Missing files are removed from the index only after a
   clean walk of a readable library root (so a transient unmount can't wipe it),
   and manual geotags are never pruned.
+- **Synology-aware scanning.** The recursive scan skips `@eaDir`, `#recycle`,
+  `#snapshot`, `@tmp` and `.git`, so pointing at a Synology photo tree indexes your
+  photos, not Synology's thumbnail caches.
 
 ## Run (development)
 
