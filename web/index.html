@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PhotoMap</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"
+      integrity="sha512-xwE/Az9zrjBIphAcBb3F6JVqxf46+CDLwfLMHloNu6KEQCAWi6HcDUbeOfBIptF7tcCzusKFjFw2yuvEpDL9wQ=="
+      crossorigin="" referrerpolicy="no-referrer">
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --line: #272b34;
+    --fg: #e6e8ec; --muted: #9aa3b2; --accent: #4c8dff;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#f4f5f7; --panel:#fff; --line:#e3e6ea; --fg:#1a1d23; --muted:#5b6472; --accent:#2f6fe0; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+         background:var(--bg); color:var(--fg); }
+  header { position:sticky; top:0; z-index:500; display:flex; align-items:center; gap:16px;
+           padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0; letter-spacing:.3px; }
+  .tabs { display:flex; gap:4px; }
+  .tab { padding:6px 12px; border-radius:8px; cursor:pointer; color:var(--muted); }
+  .tab.active { background:var(--accent); color:#fff; }
+  .spacer { flex:1; }
+  button.scan { background:var(--accent); color:#fff; border:0; padding:7px 14px;
+                border-radius:8px; cursor:pointer; font-weight:600; }
+  button.scan:disabled { opacity:.5; cursor:default; }
+  .status { color:var(--muted); font-size:13px; min-width:0; white-space:nowrap;
+            overflow:hidden; text-overflow:ellipsis; max-width:38vw; }
+  main { padding:16px; }
+  .daygroup h2 { font-size:14px; color:var(--muted); font-weight:600; margin:18px 4px 8px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:4px; }
+  .cell { position:relative; aspect-ratio:1/1; background:var(--line); border-radius:6px;
+          overflow:hidden; cursor:pointer; }
+  .cell img { width:100%; height:100%; object-fit:cover; display:block; }
+  .cell .vid { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+               font-size:30px; color:var(--muted); }
+  .cell .badge { position:absolute; left:6px; bottom:6px; background:rgba(0,0,0,.6); color:#fff;
+                 font-size:11px; padding:2px 6px; border-radius:5px; }
+  .empty { color:var(--muted); text-align:center; margin-top:18vh; }
+  #map { height:calc(100vh - 53px); }
+  /* lightbox */
+  .lb { position:fixed; inset:0; background:rgba(0,0,0,.92); z-index:1000; display:none;
+        align-items:center; justify-content:center; }
+  .lb.open { display:flex; }
+  .lb img, .lb video { max-width:94vw; max-height:92vh; }
+  .lb .close { position:absolute; top:14px; right:18px; font-size:28px; color:#fff; cursor:pointer; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>PhotoMap</h1>
+  <div class="tabs">
+    <div class="tab active" data-view="timeline">Timeline</div>
+    <div class="tab" data-view="map">Map</div>
+  </div>
+  <div class="spacer"></div>
+  <span class="status" id="status"></span>
+  <button class="scan" id="scanBtn">Scan</button>
+</header>
+
+<main id="timeline"></main>
+<div id="map" class="hidden"></div>
+
+<div class="lb" id="lightbox"><span class="close" id="lbClose">&times;</span><div id="lbBody"></div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"
+        integrity="sha512-BwHfrr4c9kmRkLw6iXFdzcdWV/PGkVgiIyIWLLlTSXzWQzxuSg4DiQUCpauz/EWjgk5TYQqX/kvn9pG1NpYfqg=="
+        crossorigin="" referrerpolicy="no-referrer"></script>
+<script src="app.js"></script>
+</body>
+</html>
