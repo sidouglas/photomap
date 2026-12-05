@@ -11,6 +11,7 @@ import (
 	"runtime/debug"
 
 	"photomap/internal/config"
+	"photomap/internal/ffbin"
 	"photomap/internal/scan"
 	"photomap/internal/server"
 	"photomap/internal/store"
@@ -41,11 +42,23 @@ func main() {
 		log.Fatalf("web fs: %v", err)
 	}
 
-	sc := scan.New(db, cfg.LibraryPath)
-	srv := server.New(db, sc, cfg.CachePath, webFS)
+	ffmpeg := ffbin.Resolve(cfg.FFmpeg, "ffmpeg")
+	ffprobe := ffbin.Resolve(cfg.FFprobe, "ffprobe")
+	log.Printf("photomap: ffmpeg=%s (%s) ffprobe=%s (%s)",
+		ffmpeg, okText(ffbin.Available(ffmpeg)), ffprobe, okText(ffbin.Available(ffprobe)))
+
+	sc := scan.New(db, cfg.LibraryPath, ffprobe)
+	srv := server.New(db, sc, cfg.CachePath, ffmpeg, webFS)
 
 	log.Printf("photomap: library=%s cache=%s listening on %s", cfg.LibraryPath, cfg.CachePath, cfg.Addr)
 	if err := http.ListenAndServe(cfg.Addr, srv.Handler()); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func okText(ok bool) string {
+	if ok {
+		return "ok"
+	}
+	return "MISSING"
 }

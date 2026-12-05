@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS media (
   width        INTEGER NOT NULL DEFAULT 0,
   height       INTEGER NOT NULL DEFAULT 0,
   duration     REAL NOT NULL DEFAULT 0,
+  codec        TEXT NOT NULL DEFAULT '',
   camera_make  TEXT NOT NULL DEFAULT '',
   camera_model TEXT NOT NULL DEFAULT '',
   size         INTEGER NOT NULL DEFAULT 0,
@@ -73,7 +74,18 @@ func Open(path string) (*DB, error) {
 		sdb.Close()
 		return nil, fmt.Errorf("schema: %w", err)
 	}
+	migrate(sdb)
 	return &DB{sql: sdb}, nil
+}
+
+// migrate applies additive column changes for DBs created by an earlier
+// version. A duplicate-column error just means the column is already there.
+func migrate(sdb *sql.DB) {
+	for _, stmt := range []string{
+		`ALTER TABLE media ADD COLUMN codec TEXT NOT NULL DEFAULT ''`,
+	} {
+		_, _ = sdb.Exec(stmt) // ignore "duplicate column name"
+	}
 }
 
 func (d *DB) Close() error { return d.sql.Close() }
@@ -106,9 +118,9 @@ func (d *DB) Upsert(it media.Item) error {
 	}
 	_, err := d.sql.Exec(`
 INSERT INTO media
-  (path, kind, taken_at, lat, lon, geo_source, width, height, duration,
+  (path, kind, taken_at, lat, lon, geo_source, width, height, duration, codec,
    camera_make, camera_model, size, mtime, thumb_status, created_at)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'pending', ?)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'pending', ?)
 ON CONFLICT(path) DO UPDATE SET
   kind=excluded.kind,
   taken_at=excluded.taken_at,
@@ -116,10 +128,11 @@ ON CONFLICT(path) DO UPDATE SET
   lon=CASE WHEN media.geo_source='manual' THEN media.lon ELSE excluded.lon END,
   geo_source=CASE WHEN media.geo_source='manual' THEN 'manual' ELSE excluded.geo_source END,
   width=excluded.width, height=excluded.height, duration=excluded.duration,
+  codec=excluded.codec,
   camera_make=excluded.camera_make, camera_model=excluded.camera_model,
   size=excluded.size, mtime=excluded.mtime`,
 		it.Path, string(it.Kind), it.TakenAt.Unix(), lat, lon, string(it.GeoSource),
-		it.Width, it.Height, it.Duration, it.CameraMake, it.CameraModel,
+		it.Width, it.Height, it.Duration, it.Codec, it.CameraMake, it.CameraModel,
 		it.Size, it.MTime.Unix(), time.Now().Unix())
 	return err
 }
@@ -135,7 +148,7 @@ type ListFilter struct {
 
 func (d *DB) List(f ListFilter) ([]media.Item, error) {
 	q := `SELECT id, path, kind, taken_at, lat, lon, geo_source, width, height,
-	             duration, camera_make, camera_model, size
+	             duration, codec, camera_make, camera_model, size, thumb_status
 	      FROM media WHERE 1=1`
 	var args []any
 	if !f.From.IsZero() {
@@ -154,7 +167,9 @@ func (d *DB) List(f ListFilter) ([]media.Item, error) {
 		like := "%" + f.Query + "%"
 		args = append(args, like, like, like)
 	}
-	q += ` ORDER BY taken_at DESC`
+	// id DESC breaks ties (burst shots, mtime fallbacks) so offset paging is
+	// stable and never skips/duplicates rows.
+	q += ` ORDER BY taken_at DESC, id DESC`
 	if f.Limit > 0 {
 		q += ` LIMIT ? OFFSET ?`
 		args = append(args, f.Limit, f.Offset)
@@ -169,7 +184,7 @@ func (d *DB) List(f ListFilter) ([]media.Item, error) {
 
 func (d *DB) Get(id int64) (media.Item, error) {
 	row := d.sql.QueryRow(`SELECT id, path, kind, taken_at, lat, lon, geo_source,
-	    width, height, duration, camera_make, camera_model, size FROM media WHERE id=?`, id)
+	    width, height, duration, codec, camera_make, camera_model, size, thumb_status FROM media WHERE id=?`, id)
 	return scanItem(row)
 }
 
@@ -181,11 +196,13 @@ func scanItem(r scanner) (media.Item, error) {
 	var lat, lon sql.NullFloat64
 	var geo string
 	if err := r.Scan(&it.ID, &it.Path, &it.Kind, &taken, &lat, &lon, &geo,
-		&it.Width, &it.Height, &it.Duration, &it.CameraMake, &it.CameraModel, &it.Size); err != nil {
+		&it.Width, &it.Height, &it.Duration, &it.Codec, &it.CameraMake, &it.CameraModel,
+		&it.Size, &it.ThumbStatus); err != nil {
 		return it, err
 	}
 	it.TakenAt = time.Unix(taken, 0)
 	it.GeoSource = media.GeoSource(geo)
+	it.Playable = it.Kind != media.KindVideo || media.BrowserPlayable(it.Codec)
 	if lat.Valid && lon.Valid {
 		it.Lat, it.Lon = &lat.Float64, &lon.Float64
 	}
@@ -202,6 +219,13 @@ func scanItems(rows *sql.Rows) ([]media.Item, error) {
 		out = append(out, it)
 	}
 	return out, rows.Err()
+}
+
+// MarkThumb records the outcome of a thumbnail build (ready|failed) so the
+// server doesn't re-attempt a known-bad file on every scroll.
+func (d *DB) MarkThumb(id int64, status string) error {
+	_, err := d.sql.Exec(`UPDATE media SET thumb_status=? WHERE id=?`, status, id)
+	return err
 }
 
 // --- scan run bookkeeping ---

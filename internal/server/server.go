@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"photomap/internal/media"
@@ -20,15 +21,17 @@ type Server struct {
 	db        *store.DB
 	scanner   *scan.Scanner
 	cacheDir  string
+	ffmpeg    string
 	webFS     fs.FS
 	thumbGate chan struct{} // bounds concurrent thumbnail decodes (RAM guard)
 }
 
-func New(db *store.DB, scanner *scan.Scanner, cacheDir string, webFS fs.FS) *Server {
+func New(db *store.DB, scanner *scan.Scanner, cacheDir, ffmpeg string, webFS fs.FS) *Server {
 	return &Server{
 		db:        db,
 		scanner:   scanner,
 		cacheDir:  cacheDir,
+		ffmpeg:    ffmpeg,
 		webFS:     webFS,
 		thumbGate: make(chan struct{}, 1), // concurrency 1 on a 512 MB box
 	}
@@ -112,27 +115,41 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if it.Kind != media.KindPhoto {
-		// Video thumbnails land in M2.
-		http.Error(w, "no thumbnail", http.StatusNoContent)
+	// Don't keep retrying a file whose grid thumbnail already failed to build.
+	if it.ThumbStatus == "failed" {
+		http.Error(w, "thumbnail unavailable", http.StatusNotFound)
 		return
 	}
 	maxDim := 320
+	grid := true
 	if r.URL.Query().Get("size") == "preview" {
-		maxDim = 1280
+		maxDim, grid = 1280, false
 	}
 	cachePath := filepath.Join(s.cacheDir, "thumbs", strconv.Itoa(maxDim), strconv.FormatInt(it.ID, 10)+".jpg")
 
 	if _, statErr := os.Stat(cachePath); statErr != nil {
-		s.thumbGate <- struct{}{}
-		// Re-check after acquiring the gate (another request may have built it).
+		// Acquire the RAM-guard gate, but give up if the client disconnects so
+		// one slow/wedged build can't block every later request forever.
+		select {
+		case s.thumbGate <- struct{}{}:
+		case <-r.Context().Done():
+			http.Error(w, "cancelled", 499)
+			return
+		}
+		var gerr error
 		if _, statErr := os.Stat(cachePath); statErr != nil {
-			err = thumb.Generate(it.Path, cachePath, maxDim)
+			gerr = s.buildThumb(it, cachePath, maxDim)
 		}
 		<-s.thumbGate
-		if err != nil {
-			httpError(w, err)
+		if gerr != nil {
+			if grid {
+				_ = s.db.MarkThumb(it.ID, "failed")
+			}
+			http.Error(w, "thumbnail unavailable", http.StatusNotFound)
 			return
+		}
+		if grid {
+			_ = s.db.MarkThumb(it.ID, "ready")
 		}
 	}
 	w.Header().Set("Cache-Control", "public, max-age=604800")
@@ -145,7 +162,18 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	f, err := os.Open(it.Path)
+	path := it.Path
+	// ?proxy=1 serves the GoPro .LRV low-res H.264 proxy for HEVC clips the
+	// browser can't play natively.
+	if r.URL.Query().Get("proxy") == "1" {
+		lrv := siblingWithExt(it.Path, ".lrv")
+		if lrv == "" {
+			http.NotFound(w, r)
+			return
+		}
+		path = lrv
+	}
+	f, err := os.Open(path)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -157,7 +185,7 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// ServeContent handles Range requests (seeking/scrubbing video).
-	http.ServeContent(w, r, filepath.Base(it.Path), info.ModTime(), f)
+	http.ServeContent(w, r, filepath.Base(path), info.ModTime(), f)
 }
 
 func (s *Server) handleScanStart(w http.ResponseWriter, r *http.Request) {
@@ -167,6 +195,38 @@ func (s *Server) handleScanStart(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleScanStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, s.scanner.Status())
+}
+
+// buildThumb writes a thumbnail for it into dst. Photos decode in pure Go;
+// videos prefer a GoPro .THM sidecar (a JPEG — cheap) and otherwise grab a
+// poster frame with ffmpeg.
+func (s *Server) buildThumb(it media.Item, dst string, maxDim int) error {
+	if it.Kind == media.KindPhoto {
+		return thumb.Generate(it.Path, dst, maxDim)
+	}
+	if thm := siblingWithExt(it.Path, ".thm"); thm != "" {
+		if err := thumb.Generate(thm, dst, maxDim); err == nil {
+			return nil
+		}
+	}
+	seek := 1.0
+	if it.Duration > 0 && it.Duration < 2 {
+		seek = it.Duration / 2
+	}
+	return thumb.GenerateVideo(s.ffmpeg, it.Path, dst, maxDim, seek)
+}
+
+// siblingWithExt returns the path of a companion file with the given extension
+// (same basename), trying lower- and upper-case, or "" if none exists.
+func siblingWithExt(path, ext string) string {
+	base := strings.TrimSuffix(path, filepath.Ext(path))
+	for _, e := range []string{ext, strings.ToUpper(ext)} {
+		cand := base + e
+		if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
+			return cand
+		}
+	}
+	return ""
 }
 
 // --- helpers ---

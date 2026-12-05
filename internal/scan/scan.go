@@ -13,6 +13,7 @@ import (
 	"photomap/internal/exifmeta"
 	"photomap/internal/media"
 	"photomap/internal/store"
+	"photomap/internal/videometa"
 )
 
 type Status struct {
@@ -29,13 +30,14 @@ type Status struct {
 type Scanner struct {
 	db      *store.DB
 	library string
+	ffprobe string
 
 	mu     sync.Mutex
 	status Status
 }
 
-func New(db *store.DB, library string) *Scanner {
-	return &Scanner{db: db, library: library}
+func New(db *store.DB, library, ffprobe string) *Scanner {
+	return &Scanner{db: db, library: library, ffprobe: ffprobe}
 }
 
 func (s *Scanner) Status() Status {
@@ -134,8 +136,19 @@ func (s *Scanner) index(path string, kind media.Kind) {
 			}
 		}
 	case media.KindVideo:
-		// Full video metadata (ffprobe + GoPro GPMF) arrives in M2/M3.
-		// For now index the file so it appears on the timeline.
+		if m, err := videometa.Probe(s.ffprobe, path); err == nil {
+			it.Width, it.Height = m.Width, m.Height
+			it.Duration, it.Codec = m.Duration, m.Codec
+			if !m.TakenAt.IsZero() {
+				it.TakenAt = m.TakenAt
+			}
+			if m.HasGPS {
+				lat, lon := m.Lat, m.Lon
+				it.Lat, it.Lon = &lat, &lon
+				it.GeoSource = media.GeoFile
+			}
+		}
+		// GoPro GPMF GPS (when no ISO-6709 location tag) arrives in M3.
 	}
 
 	if it.TakenAt.IsZero() {

@@ -5,7 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PhotoMap</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"
-      integrity="sha512-xwE/Az9zrjBIphAcBb3F6JVqxf46+CDLwfLMHloNu6KEQCAWi6HcDUbeOfBIptF7tcCzusKFjFw2yuvEpDL9wQ=="
+      integrity="sha512-h9FcoyWjHcOcmEVkxOfTLnmZFWIH0iZhZT1H2TbOq55xssQGEJHEaIm+PgoUaZbRvQTNTluNOEfb1ZRy6D3BOw=="
+      crossorigin="" referrerpolicy="no-referrer">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.min.css"
+      integrity="sha384-uIZNAcoEHVWMk8LrCSX95DJk6FQzH6zG00LQC9BykRY1UKKpkDzDhbDLYQ1Ho3mI"
+      crossorigin="" referrerpolicy="no-referrer">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.min.css"
+      integrity="sha384-NyCa0nBOjmCqS9HwLKpE7yqy2HVG6PN/cDyAAIdPijDlUH6jCfqX6ydzXFTA/L/l"
       crossorigin="" referrerpolicy="no-referrer">
 <style>
   :root {
@@ -38,9 +44,14 @@
   .cell img { width:100%; height:100%; object-fit:cover; display:block; }
   .cell .vid { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
                font-size:30px; color:var(--muted); }
-  .cell .badge { position:absolute; left:6px; bottom:6px; background:rgba(0,0,0,.6); color:#fff;
+  .cell .badge { position:absolute; bottom:6px; background:rgba(0,0,0,.6); color:#fff;
                  font-size:11px; padding:2px 6px; border-radius:5px; }
+  .cell .badge.geo { left:6px; }
+  .cell .badge.dur { right:6px; }
+  #sentinel { height:1px; }
   .empty { color:var(--muted); text-align:center; margin-top:18vh; }
+  .lb .notice { color:#fff; text-align:center; font-size:15px; line-height:1.8; }
+  .lb .notice a { color:var(--accent); }
   #map { height:calc(100vh - 53px); }
   /* lightbox */
   .lb { position:fixed; inset:0; background:rgba(0,0,0,.92); z-index:1000; display:none;
@@ -69,7 +80,10 @@
 <div class="lb" id="lightbox"><span class="close" id="lbClose">&times;</span><div id="lbBody"></div></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"
-        integrity="sha512-BwHfrr4c9kmRkLw6iXFdzcdWV/PGkVgiIyIWLLlTSXzWQzxuSg4DiQUCpauz/EWjgk5TYQqX/kvn9pG1NpYfqg=="
+        integrity="sha512-puJW3E/qXDqYp9IfhAI54BJEaWIfloJ7JWs7OeD5i6ruC9JZL1gERT1wjtwXFlh7CjE7ZJ+/vcRZRkIYIb6p4g=="
+        crossorigin="" referrerpolicy="no-referrer"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.min.js"
+        integrity="sha384-SIh+qcEBNMda8tT+rx66aCBuWtVYMVzRABqhK4eeQh4pjDHoRdVx8nYU4LQ5eGzI"
         crossorigin="" referrerpolicy="no-referrer"></script>
 <script src="app.js"></script>
 </body>

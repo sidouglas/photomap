@@ -36,9 +36,12 @@ type Item struct {
 	Width       int        `json:"width"`
 	Height      int        `json:"height"`
 	Duration    float64    `json:"duration,omitempty"` // seconds, video only
+	Codec       string     `json:"codec,omitempty"`    // video codec, e.g. h264/hevc
+	Playable    bool       `json:"playable"`           // browser can likely play the original
 	CameraMake  string     `json:"camera_make,omitempty"`
 	CameraModel string     `json:"camera_model,omitempty"`
 	Size        int64      `json:"size"`
+	ThumbStatus string     `json:"-"` // pending | ready | failed
 	MTime       time.Time  `json:"-"`
 }
 
@@ -78,4 +81,16 @@ func Classify(path string) (kind Kind, ok bool) {
 // IsSidecar reports whether a path is a GoPro .LRV/.THM companion file.
 func IsSidecar(path string) bool {
 	return sidecarExts[strings.ToLower(filepath.Ext(path))]
+}
+
+// playableCodecs are video codecs mainstream browsers decode in an MP4/WebM.
+// HEVC/h265 is deliberately excluded (no reliable browser support); such clips
+// fall back to a proxy or download. Empty codec (photos) is treated playable.
+var playableCodecs = map[string]bool{
+	"": true, "h264": true, "avc1": true, "vp8": true, "vp9": true, "av1": true,
+}
+
+// BrowserPlayable reports whether a <video> is likely to play the original.
+func BrowserPlayable(codec string) bool {
+	return playableCodecs[strings.ToLower(codec)]
 }
