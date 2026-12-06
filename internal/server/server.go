@@ -54,7 +54,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/tags", s.handleTagList)
 	mux.HandleFunc("POST /api/media/{id}/tags", s.handleAddTags)
-	mux.HandleFunc("DELETE /api/media/{id}/tags/{tag}", s.handleRemoveTag)
+	mux.HandleFunc("DELETE /api/media/{id}/tags", s.handleRemoveTag)
 
 	mux.HandleFunc("GET /api/albums", s.handleAlbumList)
 	mux.HandleFunc("POST /api/albums", s.handleAlbumCreate)
@@ -320,7 +320,14 @@ func (s *Server) handleAddTags(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRemoveTag(w http.ResponseWriter, r *http.Request) {
-	if err := s.db.RemoveTag(pathInt(r, "id"), r.PathValue("tag")); err != nil {
+	// Tag name comes via ?name= rather than a path segment, so names like "."
+	// or ".." aren't mangled by URL path normalization.
+	name := r.URL.Query().Get("name")
+	if name == "" {
+		http.Error(w, "name required", http.StatusBadRequest)
+		return
+	}
+	if err := s.db.RemoveTag(pathInt(r, "id"), name); err != nil {
 		httpError(w, err)
 		return
 	}

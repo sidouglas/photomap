@@ -376,7 +376,7 @@ function wireTags(panel, m) {
     chip.querySelector(".t").onclick = () => filterByTag(chip.dataset.tag);
     chip.querySelector(".x").onclick = async (e) => {
       e.stopPropagation();
-      await fetch(`/api/media/${m.id}/tags/${encodeURIComponent(chip.dataset.tag)}`, { method: "DELETE" });
+      await fetch(`/api/media/${m.id}/tags?name=${encodeURIComponent(chip.dataset.tag)}`, { method: "DELETE" });
       chip.remove();
     };
   };
