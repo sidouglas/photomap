@@ -500,8 +500,11 @@ function openGeoPicker(m) {
   setTimeout(() => pickMap.invalidateSize(), 60);
 
   pickMap.on("click", (e) => {
-    picked = { lat: e.latlng.lat, lon: e.latlng.lng };
-    if (marker) marker.setLatLng(e.latlng); else marker = L.marker(e.latlng).addTo(pickMap);
+    // Clicking a repeated copy of the world yields lng outside [-180,180]; wrap it.
+    const lon = ((e.latlng.lng + 180) % 360 + 360) % 360 - 180;
+    picked = { lat: e.latlng.lat, lon };
+    const ll = [picked.lat, picked.lon];
+    if (marker) marker.setLatLng(ll); else marker = L.marker(ll).addTo(pickMap);
     ov.querySelector("#gpCoord").textContent = picked.lat.toFixed(5) + ", " + picked.lon.toFixed(5);
     ov.querySelector("#gpSave").disabled = false;
   });
