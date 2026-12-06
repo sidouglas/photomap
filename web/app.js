@@ -451,7 +451,10 @@ function renderInfo(m) {
 }
 
 function tagChip(name) {
-  return `<span class="tagchip" data-tag="${esc(name)}"><span class="t">${esc(name)}</span><b class="x" title="Remove">×</b></span>`;
+  const n = esc(name);
+  return `<span class="tagchip" data-tag="${n}">` +
+    `<button type="button" class="t" aria-label="Filter by tag ${n}">${n}</button>` +
+    `<button type="button" class="x" aria-label="Remove tag ${n}">×</button></span>`;
 }
 
 // After a location is set/cleared, refresh the panel, the open item, and the map.
