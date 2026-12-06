@@ -459,8 +459,9 @@ function tagChip(name) {
 
 // After a location is set/cleared, refresh the panel, the open item, and the map.
 async function afterGeoChange(id) {
-  if (currentItem && currentItem.id === id) {
-    const fresh = await api(`/api/media/${id}`);
+  const fresh = await api(`/api/media/${id}`);
+  // Re-check after the await: the viewer may have closed or moved to another item.
+  if (currentItem && currentItem.id === id && fresh && fresh.id === id) {
     currentItem.lat = fresh.lat; currentItem.lon = fresh.lon; currentItem.geo_source = fresh.geo_source;
   }
   hideInfo();
