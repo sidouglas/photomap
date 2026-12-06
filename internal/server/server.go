@@ -43,6 +43,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/media", s.handleList)
 	mux.HandleFunc("GET /api/media/{id}", s.handleItem)
 	mux.HandleFunc("GET /api/media/{id}/meta", s.handleItemMeta)
+	mux.HandleFunc("PUT /api/media/{id}/location", s.handleSetLocation)
+	mux.HandleFunc("DELETE /api/media/{id}/location", s.handleClearLocation)
 	mux.HandleFunc("GET /api/map", s.handleMap)
 	mux.HandleFunc("GET /api/thumb/{id}", s.handleThumb)
 	mux.HandleFunc("GET /api/file/{id}", s.handleFile)
@@ -119,6 +121,44 @@ func (s *Server) handleItemMeta(w http.ResponseWriter, r *http.Request) {
 		Filename: filepath.Base(it.Path),
 		Details:  details,
 	})
+}
+
+// handleSetLocation sets a manual geotag (geo_source=manual), which a rescan
+// never overwrites.
+func (s *Server) handleSetLocation(w http.ResponseWriter, r *http.Request) {
+	it, err := s.lookup(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	var body struct{ Lat, Lon float64 }
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "lat/lon required", http.StatusBadRequest)
+		return
+	}
+	if body.Lat < -90 || body.Lat > 90 || body.Lon < -180 || body.Lon > 180 {
+		http.Error(w, "coordinates out of range", http.StatusBadRequest)
+		return
+	}
+	if err := s.db.SetLocation(it.ID, &body.Lat, &body.Lon, media.GeoManual); err != nil {
+		httpError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "lat": body.Lat, "lon": body.Lon, "geo_source": "manual"})
+}
+
+// handleClearLocation removes a geotag.
+func (s *Server) handleClearLocation(w http.ResponseWriter, r *http.Request) {
+	it, err := s.lookup(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if err := s.db.SetLocation(it.ID, nil, nil, media.GeoNone); err != nil {
+		httpError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true})
 }
 
 func (s *Server) handleMap(w http.ResponseWriter, r *http.Request) {

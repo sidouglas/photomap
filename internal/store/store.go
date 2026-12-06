@@ -347,6 +347,18 @@ func (d *DB) RemoveFromAlbum(albumID, mediaID int64) error {
 	return err
 }
 
+// SetLocation overwrites an item's coordinates and geo source. Pass nil
+// lat/lon with GeoNone to clear a location.
+func (d *DB) SetLocation(id int64, lat, lon *float64, source media.GeoSource) error {
+	var la, lo any
+	if lat != nil && lon != nil {
+		la, lo = *lat, *lon
+	}
+	_, err := d.sql.Exec(`UPDATE media SET lat=?, lon=?, geo_source=? WHERE id=?`,
+		la, lo, string(source), id)
+	return err
+}
+
 // MarkThumb records the outcome of a thumbnail build (ready|failed) so the
 // server doesn't re-attempt a known-bad file on every scroll.
 func (d *DB) MarkThumb(id int64, status string) error {

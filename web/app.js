@@ -339,6 +339,14 @@ async function showInfo() {
   panel.addEventListener("click", (e) => e.stopPropagation());
   panel.innerHTML = renderInfo(m);
   lbBody.appendChild(panel);
+  const eg = panel.querySelector(".editgeo");
+  if (eg) eg.onclick = (e) => { e.preventDefault(); openGeoPicker(m); };
+  const cg = panel.querySelector(".cleargeo");
+  if (cg) cg.onclick = async (e) => {
+    e.preventDefault();
+    await fetch(`/api/media/${m.id}/location`, { method: "DELETE" });
+    afterGeoChange(m.id);
+  };
 }
 
 function hideInfo() {
@@ -370,13 +378,73 @@ function renderInfo(m) {
     for (const d of (m.details || [])) html += row(d.label, d.value);
   }
 
+  html += `<div class="ihead">Location</div>`;
   if (m.lat != null) {
-    html += `<div class="ihead">Location</div>`;
     html += row("Coordinates", `${m.lat.toFixed(5)}, ${m.lon.toFixed(5)}`);
     html += row("Source", m.geo_source === "manual" ? "Set manually" : "From file");
     html += `<div class="irow"><span class="k"></span><span class="v"><a href="https://www.openstreetmap.org/?mlat=${m.lat}&mlon=${m.lon}#map=15/${m.lat}/${m.lon}" target="_blank" rel="noreferrer">Open in OpenStreetMap ↗</a></span></div>`;
+    html += `<div class="irow"><span class="k"></span><span class="v"><a href="#" class="editgeo">Edit location</a>` +
+      (m.geo_source === "manual" ? ` · <a href="#" class="cleargeo">Clear</a>` : ``) + `</span></div>`;
+  } else {
+    html += `<div class="irow"><span class="v"><a href="#" class="editgeo">+ Set location</a></span></div>`;
   }
   return html;
+}
+
+// After a location is set/cleared, refresh the panel, the open item, and the map.
+async function afterGeoChange(id) {
+  if (currentItem && currentItem.id === id) {
+    const fresh = await api(`/api/media/${id}`);
+    currentItem.lat = fresh.lat; currentItem.lon = fresh.lon; currentItem.geo_source = fresh.geo_source;
+  }
+  hideInfo();
+  if (infoOpen) showInfo();
+  if (mapInited) initMap();
+}
+
+// Map-pick editor for manual geotags.
+let pickMap;
+function openGeoPicker(m) {
+  const lat = m.lat != null ? m.lat : 20, lon = m.lon != null ? m.lon : 0, z = m.lat != null ? 12 : 2;
+  const ov = document.createElement("div");
+  ov.className = "geopicker";
+  ov.innerHTML =
+    `<div class="gp-box" onclick="event.stopPropagation()">
+       <div class="gp-head">Click the map to set this item's location</div>
+       <div class="gp-map" id="gpMap"></div>
+       <div class="gp-foot"><span class="gp-coord" id="gpCoord">${m.lat != null ? m.lat.toFixed(5) + ", " + m.lon.toFixed(5) : "No location picked"}</span>
+         <span class="gp-actions"><button class="btn" id="gpCancel">Cancel</button><button class="btn active" id="gpSave" disabled>Save</button></span></div>
+     </div>`;
+  ov.addEventListener("click", () => closeGeoPicker(ov));
+  document.body.appendChild(ov);
+
+  pickMap = L.map("gpMap").setView([lat, lon], z);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap" }).addTo(pickMap);
+  let marker = m.lat != null ? L.marker([lat, lon]).addTo(pickMap) : null;
+  let picked = m.lat != null ? { lat, lon } : null;
+  setTimeout(() => pickMap.invalidateSize(), 60);
+
+  pickMap.on("click", (e) => {
+    picked = { lat: e.latlng.lat, lon: e.latlng.lng };
+    if (marker) marker.setLatLng(e.latlng); else marker = L.marker(e.latlng).addTo(pickMap);
+    ov.querySelector("#gpCoord").textContent = picked.lat.toFixed(5) + ", " + picked.lon.toFixed(5);
+    ov.querySelector("#gpSave").disabled = false;
+  });
+  ov.querySelector("#gpCancel").onclick = (e) => { e.stopPropagation(); closeGeoPicker(ov); };
+  ov.querySelector("#gpSave").onclick = async (e) => {
+    e.stopPropagation();
+    if (!picked) return;
+    await fetch(`/api/media/${m.id}/location`, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lat: picked.lat, lon: picked.lon }),
+    });
+    closeGeoPicker(ov);
+    afterGeoChange(m.id);
+  };
+}
+function closeGeoPicker(ov) {
+  if (pickMap) { pickMap.remove(); pickMap = null; }
+  ov.remove();
 }
 function closeLightbox() {
   // Navigate back to the base view so the URL stays correct and shareable.
