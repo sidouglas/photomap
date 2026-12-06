@@ -426,6 +426,7 @@ function renderInfo(m) {
 
   html += `<div class="ihead">Location</div>`;
   if (m.lat != null) {
+    if (m.place) html += row("Place", m.place);
     html += row("Coordinates", `${m.lat.toFixed(5)}, ${m.lon.toFixed(5)}`);
     html += row("Source", m.geo_source === "manual" ? "Set manually" : "From file");
     html += `<div class="irow"><span class="k"></span><span class="v"><a href="https://www.openstreetmap.org/?mlat=${m.lat}&mlon=${m.lon}#map=15/${m.lat}/${m.lon}" target="_blank" rel="noreferrer">Open in OpenStreetMap ↗</a></span></div>`;

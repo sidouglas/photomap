@@ -85,6 +85,9 @@ Viewer with the Synology-style info panel (camera settings, location, Open-in-Op
 - **Synology-aware scanning.** The recursive scan skips `@eaDir`, `#recycle`,
   `#snapshot`, `@tmp` and `.git`, so pointing at a Synology photo tree indexes your
   photos, not Synology's thumbnail caches.
+- **Place names are offline.** Reverse-geocoding uses an embedded
+  [GeoNames](https://www.geonames.org/) cities15000 dataset ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) —
+  no network calls, nothing about your library leaves the NAS.
 
 ## Run (development)
 

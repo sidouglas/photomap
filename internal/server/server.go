@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"photomap/internal/exifmeta"
+	"photomap/internal/geo"
 	"photomap/internal/media"
 	"photomap/internal/scan"
 	"photomap/internal/store"
@@ -118,16 +119,22 @@ func (s *Server) handleItemMeta(w http.ResponseWriter, r *http.Request) {
 		details = exifmeta.ReadDetails(it.Path)
 	}
 	tags, _ := s.db.TagsFor(it.ID)
+	place := ""
+	if it.Lat != nil && it.Lon != nil {
+		place = geo.Lookup(*it.Lat, *it.Lon)
+	}
 	writeJSON(w, struct {
 		media.Item
 		Filename string        `json:"filename"`
 		Details  []exifmeta.KV `json:"details"`
 		Tags     []string      `json:"tags"`
+		Place    string        `json:"place,omitempty"`
 	}{
 		Item:     it,
 		Filename: filepath.Base(it.Path),
 		Details:  details,
 		Tags:     tags,
+		Place:    place,
 	})
 }
 
