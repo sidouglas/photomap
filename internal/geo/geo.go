@@ -78,7 +78,13 @@ func Lookup(lat, lon float64) string {
 	best, bestD := -1, math.MaxFloat64
 	for i := range cities {
 		dlat := cities[i].lat - lat
-		dlon := (cities[i].lon - lon) * cosLat
+		dlon := cities[i].lon - lon
+		if dlon > 180 { // shortest way around the globe (date line)
+			dlon -= 360
+		} else if dlon < -180 {
+			dlon += 360
+		}
+		dlon *= cosLat
 		if d := dlat*dlat + dlon*dlon; d < bestD {
 			bestD, best = d, i
 		}

@@ -11,7 +11,8 @@ func TestLookup(t *testing.T) {
 		{48.8566, 2.3522, "Paris"},
 		{35.0116, 135.7681, "Kyoto"},
 		{7.8804, 98.3923, "Thailand"},
-		{0, 0, ""}, // null island / open ocean -> unknown
+		{-16.5, -179.9, "Fiji"}, // near the date line: nearest city is just across +180
+		{0, 0, ""},              // null island / open ocean -> unknown
 	}
 	for _, c := range cases {
 		got := Lookup(c.lat, c.lon)
