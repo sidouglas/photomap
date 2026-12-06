@@ -85,6 +85,15 @@
   .lb .infopanel .irow .k { color:var(--muted); min-width:92px; flex:0 0 92px; }
   .lb .infopanel .irow .v { color:var(--fg); word-break:break-word; }
   .lb .infopanel a { color:var(--accent); }
+  .lb .infopanel .tagchips { display:flex; flex-wrap:wrap; gap:6px; margin:2px 0 8px; }
+  .lb .infopanel .tagchip { display:inline-flex; align-items:center; gap:5px; background:var(--line);
+                            border-radius:12px; padding:3px 6px 3px 10px; font-size:12px; }
+  .lb .infopanel .tagchip .t { cursor:pointer; }
+  .lb .infopanel .tagchip .t:hover { color:var(--accent); }
+  .lb .infopanel .tagchip .x { cursor:pointer; color:var(--muted); font-weight:700; }
+  .lb .infopanel .tagchip .x:hover { color:#ff6b6b; }
+  .lb .infopanel .taginput { width:100%; background:var(--bg); color:var(--fg);
+                            border:1px solid var(--line); border-radius:7px; padding:5px 9px; font-size:13px; }
   .daygroup h2 { font-size:14px; color:var(--muted); font-weight:600; margin:18px 4px 8px; }
   .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:4px; }
   .cell { position:relative; aspect-ratio:1/1; background:var(--line); border-radius:6px;

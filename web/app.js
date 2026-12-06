@@ -39,7 +39,13 @@ function route() {
   if (a === "map") activateView("map");
   else if (a === "album" && b) { activateView("albums"); openAlbum(b); }
   else if (a === "albums") { activateView("albums"); renderAlbumList(); }
-  else { activateView("timeline"); }
+  else if (a === "tag" && b) {
+    activateView("timeline");
+    $("#search").value = "tag:" + decodeURIComponent(b);
+    resetTimeline();
+  } else {
+    activateView("timeline");
+  }
   baseHash = location.hash || "#/";
 }
 
@@ -123,12 +129,20 @@ const tl = { offset: 0, loading: false, done: false, group: { key: null, grid: n
 
 function timelineParams() {
   const p = new URLSearchParams();
-  const q = $("#search").value.trim();
+  const raw = $("#search").value.trim();
   const kind = $("#kindFilter").value;
-  if (q) p.set("q", q);
+  const tagMatch = raw.match(/^tag:(.+)$/i); // `tag:beach` filters by tag
+  if (tagMatch) p.set("tag", tagMatch[1].trim());
+  else if (raw) p.set("q", raw);
   if (kind) p.set("kind", kind);
   if ($("#geoFilter").checked) p.set("geo", "1");
   return p;
+}
+
+// Filter the timeline to a tag (shareable via #/tag/<name>).
+function filterByTag(name) {
+  closeLightboxUI();
+  location.hash = `#/tag/${encodeURIComponent(name)}`;
 }
 
 function resetTimeline() {
@@ -347,6 +361,38 @@ async function showInfo() {
     await fetch(`/api/media/${m.id}/location`, { method: "DELETE" });
     afterGeoChange(m.id);
   };
+  wireTags(panel, m);
+}
+
+function wireTags(panel, m) {
+  const chips = panel.querySelector("#tagchips");
+  const input = panel.querySelector("#tagInput");
+  // autocomplete from existing tags
+  api("/api/tags").then((tags) => {
+    const dl = panel.querySelector("#taglist");
+    if (dl) dl.innerHTML = tags.map((t) => `<option value="${esc(t.name)}">`).join("");
+  });
+  const bindChip = (chip) => {
+    chip.querySelector(".t").onclick = () => filterByTag(chip.dataset.tag);
+    chip.querySelector(".x").onclick = async (e) => {
+      e.stopPropagation();
+      await fetch(`/api/media/${m.id}/tags/${encodeURIComponent(chip.dataset.tag)}`, { method: "DELETE" });
+      chip.remove();
+    };
+  };
+  chips.querySelectorAll(".tagchip").forEach(bindChip);
+  input.addEventListener("keydown", async (e) => {
+    if (e.key !== "Enter") return;
+    const name = input.value.trim();
+    if (!name) return;
+    input.value = "";
+    const res = await fetch(`/api/media/${m.id}/tags`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tags: [name] }),
+    }).then((r) => r.json());
+    chips.innerHTML = (res.tags || []).map(tagChip).join("");
+    chips.querySelectorAll(".tagchip").forEach(bindChip);
+  });
 }
 
 function hideInfo() {
@@ -388,7 +434,16 @@ function renderInfo(m) {
   } else {
     html += `<div class="irow"><span class="v"><a href="#" class="editgeo">+ Set location</a></span></div>`;
   }
+
+  html += `<div class="ihead">Tags</div>`;
+  html += `<div class="tagchips" id="tagchips">${(m.tags || []).map(tagChip).join("")}</div>`;
+  html += `<input id="tagInput" class="taginput" placeholder="Add a tag…" list="taglist" autocomplete="off">`;
+  html += `<datalist id="taglist"></datalist>`;
   return html;
+}
+
+function tagChip(name) {
+  return `<span class="tagchip" data-tag="${esc(name)}"><span class="t">${esc(name)}</span><b class="x" title="Remove">×</b></span>`;
 }
 
 // After a location is set/cleared, refresh the panel, the open item, and the map.

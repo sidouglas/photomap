@@ -6,6 +6,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"photomap/internal/media"
@@ -50,6 +51,16 @@ CREATE TABLE IF NOT EXISTS album_items (
   position INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (album_id, media_id)
 );
+CREATE TABLE IF NOT EXISTS tags (
+  id   INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE
+);
+CREATE TABLE IF NOT EXISTS media_tags (
+  media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+  tag_id   INTEGER NOT NULL REFERENCES tags(id)  ON DELETE CASCADE,
+  PRIMARY KEY (media_id, tag_id)
+);
+
 CREATE TABLE IF NOT EXISTS scan_runs (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   started_at  INTEGER NOT NULL,
@@ -167,6 +178,7 @@ type ListFilter struct {
 	Kind     media.Kind // "" = any
 	Query    string     // substring match on path/camera
 	AlbumID  int64      // 0 = not filtered by album
+	Tag      string     // "" = not filtered by tag
 	Limit    int
 	Offset   int
 }
@@ -180,6 +192,11 @@ func (d *DB) List(f ListFilter) ([]media.Item, error) {
 	if f.AlbumID != 0 {
 		q += ` JOIN album_items ai ON ai.media_id = m.id AND ai.album_id = ?`
 		args = append(args, f.AlbumID)
+	}
+	if f.Tag != "" {
+		q += ` JOIN media_tags mt ON mt.media_id = m.id
+		       JOIN tags t ON t.id = mt.tag_id AND t.name = ? COLLATE NOCASE`
+		args = append(args, f.Tag)
 	}
 	q += ` WHERE 1=1`
 	if !f.From.IsZero() {
@@ -252,6 +269,85 @@ func scanItems(rows *sql.Rows) ([]media.Item, error) {
 			return nil, err
 		}
 		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+// --- tags ---
+
+type Tag struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// AddTags attaches tags (by name, trimmed; created if new) to a media item.
+func (d *DB) AddTags(mediaID int64, names []string) error {
+	tx, err := d.sql.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, raw := range names {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO tags(name) VALUES(?)`, name); err != nil {
+			return err
+		}
+		var tagID int64
+		if err := tx.QueryRow(`SELECT id FROM tags WHERE name=? COLLATE NOCASE`, name).Scan(&tagID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO media_tags(media_id, tag_id) VALUES(?,?)`, mediaID, tagID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// RemoveTag detaches a tag (by name) from a media item.
+func (d *DB) RemoveTag(mediaID int64, name string) error {
+	_, err := d.sql.Exec(`DELETE FROM media_tags WHERE media_id=? AND tag_id=
+		(SELECT id FROM tags WHERE name=? COLLATE NOCASE)`, mediaID, name)
+	return err
+}
+
+// TagsFor returns an item's tag names, alphabetical.
+func (d *DB) TagsFor(mediaID int64) ([]string, error) {
+	rows, err := d.sql.Query(`SELECT t.name FROM tags t
+		JOIN media_tags mt ON mt.tag_id=t.id WHERE mt.media_id=? ORDER BY t.name COLLATE NOCASE`, mediaID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+// ListTags returns all tags with their item counts, most-used first.
+func (d *DB) ListTags() ([]Tag, error) {
+	rows, err := d.sql.Query(`SELECT t.name, COUNT(mt.media_id) c FROM tags t
+		LEFT JOIN media_tags mt ON mt.tag_id=t.id
+		GROUP BY t.id, t.name ORDER BY c DESC, t.name COLLATE NOCASE`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Tag{}
+	for rows.Next() {
+		var t Tag
+		if err := rows.Scan(&t.Name, &t.Count); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
 	}
 	return out, rows.Err()
 }
