@@ -4,6 +4,16 @@ const $ = (s) => document.querySelector(s);
 const api = (p) => fetch(p).then((r) => r.json());
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
+// transient status message (used to report failed writes)
+function toast(msg) {
+  let t = document.getElementById("toast");
+  if (!t) { t = document.createElement("div"); t.id = "toast"; document.body.appendChild(t); }
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(t._h);
+  t._h = setTimeout(() => t.classList.remove("show"), 2800);
+}
+
 const views = { timeline: $("#timeline"), map: $("#map"), albums: $("#albums") };
 let mapInited = false;
 const state = { album: null };
@@ -365,7 +375,8 @@ async function showInfo() {
   const cg = panel.querySelector(".cleargeo");
   if (cg) cg.onclick = async (e) => {
     e.preventDefault();
-    await fetch(`/api/media/${m.id}/location`, { method: "DELETE" });
+    const res = await fetch(`/api/media/${m.id}/location`, { method: "DELETE" });
+    if (!res.ok) { toast("Couldn't clear location"); return; }
     afterGeoChange(m.id);
   };
   wireTags(panel, m);
@@ -383,7 +394,8 @@ function wireTags(panel, m) {
     chip.querySelector(".t").onclick = () => filterByTag(chip.dataset.tag);
     chip.querySelector(".x").onclick = async (e) => {
       e.stopPropagation();
-      await fetch(`/api/media/${m.id}/tags?name=${encodeURIComponent(chip.dataset.tag)}`, { method: "DELETE" });
+      const res = await fetch(`/api/media/${m.id}/tags?name=${encodeURIComponent(chip.dataset.tag)}`, { method: "DELETE" });
+      if (!res.ok) { toast("Couldn't remove tag"); return; }
       chip.remove();
     };
   };
@@ -396,8 +408,10 @@ function wireTags(panel, m) {
     const res = await fetch(`/api/media/${m.id}/tags`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ tags: [name] }),
-    }).then((r) => r.json());
-    chips.innerHTML = (res.tags || []).map(tagChip).join("");
+    });
+    if (!res.ok) { toast("Couldn't add tag"); input.value = name; return; }
+    const data = await res.json();
+    chips.innerHTML = (data.tags || []).map(tagChip).join("");
     chips.querySelectorAll(".tagchip").forEach(bindChip);
   });
 }
@@ -512,10 +526,14 @@ function openGeoPicker(m) {
   ov.querySelector("#gpSave").onclick = async (e) => {
     e.stopPropagation();
     if (!picked) return;
-    await fetch(`/api/media/${m.id}/location`, {
+    const res = await fetch(`/api/media/${m.id}/location`, {
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ lat: picked.lat, lon: picked.lon }),
     });
+    if (!res.ok) { // keep the picker open so the pick isn't lost
+      ov.querySelector("#gpCoord").textContent = "Save failed — try again";
+      return;
+    }
     closeGeoPicker(ov);
     afterGeoChange(m.id);
   };

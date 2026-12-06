@@ -135,6 +135,12 @@
   .geopicker .gp-coord { color:var(--muted); font-size:13px; }
   .geopicker .gp-actions { display:flex; gap:8px; }
   .geopicker .btn[disabled] { opacity:.5; cursor:default; }
+  /* transient toast */
+  #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%) translateY(12px);
+           background:var(--panel); color:var(--fg); border:1px solid var(--line);
+           padding:10px 16px; border-radius:8px; font-size:14px; box-shadow:0 6px 20px rgba(0,0,0,.4);
+           opacity:0; pointer-events:none; transition:opacity .2s, transform .2s; z-index:1300; }
+  #toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
 </style>
 </head>
 <body>
