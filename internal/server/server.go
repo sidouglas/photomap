@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"photomap/internal/exifmeta"
+	"photomap/internal/geo"
 	"photomap/internal/media"
 	"photomap/internal/scan"
 	"photomap/internal/store"
@@ -43,11 +44,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/media", s.handleList)
 	mux.HandleFunc("GET /api/media/{id}", s.handleItem)
 	mux.HandleFunc("GET /api/media/{id}/meta", s.handleItemMeta)
+	mux.HandleFunc("PUT /api/media/{id}/location", s.handleSetLocation)
+	mux.HandleFunc("DELETE /api/media/{id}/location", s.handleClearLocation)
 	mux.HandleFunc("GET /api/map", s.handleMap)
 	mux.HandleFunc("GET /api/thumb/{id}", s.handleThumb)
 	mux.HandleFunc("GET /api/file/{id}", s.handleFile)
 	mux.HandleFunc("POST /api/scan", s.handleScanStart)
 	mux.HandleFunc("GET /api/scan/status", s.handleScanStatus)
+
+	mux.HandleFunc("GET /api/tags", s.handleTagList)
+	mux.HandleFunc("POST /api/media/{id}/tags", s.handleAddTags)
+	mux.HandleFunc("DELETE /api/media/{id}/tags/{tag}", s.handleRemoveTag)
 
 	mux.HandleFunc("GET /api/albums", s.handleAlbumList)
 	mux.HandleFunc("POST /api/albums", s.handleAlbumCreate)
@@ -68,6 +75,7 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 		HasGeo:  q.Get("geo") == "1",
 		Kind:    media.Kind(q.Get("kind")),
 		AlbumID: int64(atoiDefault(q.Get("album"), 0)),
+		Tag:     q.Get("tag"),
 		Limit:   atoiDefault(q.Get("limit"), 200),
 		Offset:  atoiDefault(q.Get("offset"), 0),
 	}
@@ -110,15 +118,62 @@ func (s *Server) handleItemMeta(w http.ResponseWriter, r *http.Request) {
 	if it.Kind == media.KindPhoto {
 		details = exifmeta.ReadDetails(it.Path)
 	}
+	tags, _ := s.db.TagsFor(it.ID)
+	place := ""
+	if it.Lat != nil && it.Lon != nil {
+		place = geo.Lookup(*it.Lat, *it.Lon)
+	}
 	writeJSON(w, struct {
 		media.Item
 		Filename string        `json:"filename"`
 		Details  []exifmeta.KV `json:"details"`
+		Tags     []string      `json:"tags"`
+		Place    string        `json:"place,omitempty"`
 	}{
 		Item:     it,
 		Filename: filepath.Base(it.Path),
 		Details:  details,
+		Tags:     tags,
+		Place:    place,
 	})
+}
+
+// handleSetLocation sets a manual geotag (geo_source=manual), which a rescan
+// never overwrites.
+func (s *Server) handleSetLocation(w http.ResponseWriter, r *http.Request) {
+	it, err := s.lookup(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	var body struct{ Lat, Lon float64 }
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "lat/lon required", http.StatusBadRequest)
+		return
+	}
+	if body.Lat < -90 || body.Lat > 90 || body.Lon < -180 || body.Lon > 180 {
+		http.Error(w, "coordinates out of range", http.StatusBadRequest)
+		return
+	}
+	if err := s.db.SetLocation(it.ID, &body.Lat, &body.Lon, media.GeoManual); err != nil {
+		httpError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "lat": body.Lat, "lon": body.Lon, "geo_source": "manual"})
+}
+
+// handleClearLocation removes a geotag.
+func (s *Server) handleClearLocation(w http.ResponseWriter, r *http.Request) {
+	it, err := s.lookup(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if err := s.db.SetLocation(it.ID, nil, nil, media.GeoNone); err != nil {
+		httpError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true})
 }
 
 func (s *Server) handleMap(w http.ResponseWriter, r *http.Request) {
@@ -229,6 +284,41 @@ func (s *Server) handleScanStart(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleScanStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, s.scanner.Status())
+}
+
+// --- tags ---
+
+func (s *Server) handleTagList(w http.ResponseWriter, r *http.Request) {
+	tags, err := s.db.ListTags()
+	if err != nil {
+		httpError(w, err)
+		return
+	}
+	writeJSON(w, tags)
+}
+
+func (s *Server) handleAddTags(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Tags []string `json:"tags"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Tags) == 0 {
+		http.Error(w, "tags required", http.StatusBadRequest)
+		return
+	}
+	if err := s.db.AddTags(pathInt(r, "id"), body.Tags); err != nil {
+		httpError(w, err)
+		return
+	}
+	tags, _ := s.db.TagsFor(pathInt(r, "id"))
+	writeJSON(w, map[string]any{"ok": true, "tags": tags})
+}
+
+func (s *Server) handleRemoveTag(w http.ResponseWriter, r *http.Request) {
+	if err := s.db.RemoveTag(pathInt(r, "id"), r.PathValue("tag")); err != nil {
+		httpError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true})
 }
 
 // --- albums ---
