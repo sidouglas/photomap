@@ -52,8 +52,9 @@ CREATE TABLE IF NOT EXISTS album_items (
   PRIMARY KEY (album_id, media_id)
 );
 CREATE TABLE IF NOT EXISTS tags (
-  id   INTEGER PRIMARY KEY AUTOINCREMENT,
-  name TEXT NOT NULL UNIQUE COLLATE NOCASE
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  name    TEXT NOT NULL,
+  name_ci TEXT NOT NULL DEFAULT ''   -- Unicode case-folded key (Go strings.ToLower)
 );
 CREATE TABLE IF NOT EXISTS media_tags (
   media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
@@ -96,9 +97,13 @@ func migrate(sdb *sql.DB) {
 	for _, stmt := range []string{
 		`ALTER TABLE media ADD COLUMN codec TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE media ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE tags ADD COLUMN name_ci TEXT NOT NULL DEFAULT ''`,
+		`UPDATE tags SET name_ci = lower(name) WHERE name_ci = ''`,
 	} {
-		_, _ = sdb.Exec(stmt) // ignore "duplicate column name"
+		_, _ = sdb.Exec(stmt) // ignore "duplicate column name" / no-ops
 	}
+	// Unicode-folded uniqueness for tags (ASCII NOCASE isn't enough).
+	_, _ = sdb.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tags_ci ON tags(name_ci)`)
 }
 
 func (d *DB) Close() error { return d.sql.Close() }
@@ -195,8 +200,8 @@ func (d *DB) List(f ListFilter) ([]media.Item, error) {
 	}
 	if f.Tag != "" {
 		q += ` JOIN media_tags mt ON mt.media_id = m.id
-		       JOIN tags t ON t.id = mt.tag_id AND t.name = ? COLLATE NOCASE`
-		args = append(args, f.Tag)
+		       JOIN tags t ON t.id = mt.tag_id AND t.name_ci = ?`
+		args = append(args, foldTag(f.Tag))
 	}
 	q += ` WHERE 1=1`
 	if !f.From.IsZero() {
@@ -292,11 +297,12 @@ func (d *DB) AddTags(mediaID int64, names []string) error {
 		if name == "" {
 			continue
 		}
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO tags(name) VALUES(?)`, name); err != nil {
+		ci := foldTag(name)
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO tags(name, name_ci) VALUES(?,?)`, name, ci); err != nil {
 			return err
 		}
 		var tagID int64
-		if err := tx.QueryRow(`SELECT id FROM tags WHERE name=? COLLATE NOCASE`, name).Scan(&tagID); err != nil {
+		if err := tx.QueryRow(`SELECT id FROM tags WHERE name_ci=?`, ci).Scan(&tagID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO media_tags(media_id, tag_id) VALUES(?,?)`, mediaID, tagID); err != nil {
@@ -306,12 +312,15 @@ func (d *DB) AddTags(mediaID int64, names []string) error {
 	return tx.Commit()
 }
 
-// RemoveTag detaches a tag (by name) from a media item.
+// RemoveTag detaches a tag (by name, case-insensitive) from a media item.
 func (d *DB) RemoveTag(mediaID int64, name string) error {
 	_, err := d.sql.Exec(`DELETE FROM media_tags WHERE media_id=? AND tag_id=
-		(SELECT id FROM tags WHERE name=? COLLATE NOCASE)`, mediaID, name)
+		(SELECT id FROM tags WHERE name_ci=?)`, mediaID, foldTag(name))
 	return err
 }
+
+// foldTag is the canonical, Unicode case-folded key for a tag name.
+func foldTag(name string) string { return strings.ToLower(strings.TrimSpace(name)) }
 
 // TagsFor returns an item's tag names, alphabetical.
 func (d *DB) TagsFor(mediaID int64) ([]string, error) {
