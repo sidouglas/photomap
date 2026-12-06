@@ -485,6 +485,14 @@ function openGeoPicker(m) {
   ov.addEventListener("click", () => closeGeoPicker(ov));
   document.body.appendChild(ov);
 
+  // While the picker is open, capture nav keys so they don't reach the viewer:
+  // Escape closes the picker; arrows don't navigate to another item.
+  ov._onKey = (e) => {
+    if (e.key === "Escape") { e.stopPropagation(); closeGeoPicker(ov); }
+    else if (e.key === "ArrowLeft" || e.key === "ArrowRight") e.stopPropagation();
+  };
+  document.addEventListener("keydown", ov._onKey, true);
+
   pickMap = L.map("gpMap").setView([lat, lon], z);
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap" }).addTo(pickMap);
   let marker = m.lat != null ? L.marker([lat, lon]).addTo(pickMap) : null;
@@ -510,6 +518,7 @@ function openGeoPicker(m) {
   };
 }
 function closeGeoPicker(ov) {
+  if (ov && ov._onKey) document.removeEventListener("keydown", ov._onKey, true);
   if (pickMap) { pickMap.remove(); pickMap = null; }
   ov.remove();
 }
