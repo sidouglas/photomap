@@ -271,6 +271,9 @@ $("#lbNext").addEventListener("click", (e) => { e.stopPropagation(); lbNav(1); }
 lb.addEventListener("click", (e) => { if (e.target === lb) closeLightbox(); });
 document.addEventListener("keydown", (e) => {
   if (!lb.classList.contains("open")) return;
+  // Don't hijack typing — let arrows move the caret and Escape stay in the field.
+  const t = e.target;
+  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
   if (e.key === "Escape") closeLightbox();
   else if (e.key === "ArrowLeft") lbNav(-1);
   else if (e.key === "ArrowRight") lbNav(1);
