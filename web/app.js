@@ -126,6 +126,7 @@ function appendGrouped(container, items, groupRef, ctx) {
 // ---- timeline (filtered + paginated) ----
 const PAGE = 200;
 const tl = { offset: 0, loading: false, done: false, group: { key: null, grid: null } };
+let tlGen = 0; // bumped on every reset; in-flight loads from an older gen are discarded
 
 function timelineParams() {
   const p = new URLSearchParams();
@@ -146,6 +147,7 @@ function filterByTag(name) {
 }
 
 function resetTimeline() {
+  tlGen++;
   Object.assign(tl, { offset: 0, loading: false, done: false, group: { key: null, grid: null } });
   timelineItems = [];
   views.timeline.innerHTML = `<div id="sentinel"></div>`;
@@ -155,10 +157,12 @@ function resetTimeline() {
 
 async function loadMore() {
   if (tl.loading || tl.done) return;
+  const myGen = tlGen;
   tl.loading = true;
   const p = timelineParams();
   p.set("limit", PAGE); p.set("offset", tl.offset);
   const items = await api(`/api/media?${p}`);
+  if (myGen !== tlGen) return; // a newer reset superseded this load — discard it
   if (items.length < PAGE) tl.done = true;
   tl.offset += items.length;
   if (!items.length && tl.offset === 0) {
