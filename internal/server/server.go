@@ -146,20 +146,26 @@ func (s *Server) handleSetLocation(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	var body struct{ Lat, Lon float64 }
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, "lat/lon required", http.StatusBadRequest)
+	// Pointers so a missing field is rejected rather than defaulting to 0 and
+	// silently moving the item to (0,0).
+	var body struct {
+		Lat *float64 `json:"lat"`
+		Lon *float64 `json:"lon"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Lat == nil || body.Lon == nil {
+		http.Error(w, "both lat and lon are required", http.StatusBadRequest)
 		return
 	}
-	if body.Lat < -90 || body.Lat > 90 || body.Lon < -180 || body.Lon > 180 {
+	lat, lon := *body.Lat, *body.Lon
+	if lat < -90 || lat > 90 || lon < -180 || lon > 180 {
 		http.Error(w, "coordinates out of range", http.StatusBadRequest)
 		return
 	}
-	if err := s.db.SetLocation(it.ID, &body.Lat, &body.Lon, media.GeoManual); err != nil {
+	if err := s.db.SetLocation(it.ID, &lat, &lon, media.GeoManual); err != nil {
 		httpError(w, err)
 		return
 	}
-	writeJSON(w, map[string]any{"ok": true, "lat": body.Lat, "lon": body.Lon, "geo_source": "manual"})
+	writeJSON(w, map[string]any{"ok": true, "lat": lat, "lon": lon, "geo_source": "manual"})
 }
 
 // handleClearLocation removes a geotag.
