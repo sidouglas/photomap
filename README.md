@@ -19,17 +19,25 @@ just one native binary that sips memory.
 ## How it fits with Synology Photos
 
 ```
-  phone ──(upload/backup)──▶  Synology Photos  ──▶  /volume1/photo  ◀──(read-only)── PhotoMap
-                                                     (your files, as-is)              (the viewer)
+  phone ──(upload/backup)──▶  Synology Photos  ──▶  /volume1/…/Photos  ◀──(read-only)── PhotoMap
+                                                     (your files, as-is)                 (the viewer)
 ```
 
-- **Synology Photos stays your uploader/manager.** PhotoMap just **deep-scans the folder
-  tree it already maintains** (`/volume1/photo`, or a user's `Photos`), however it's nested.
-- It **rides Synology's structure** — recursive scan, read-only, and it knows to skip
-  Synology's own system folders (`@eaDir` thumbnail caches, `#recycle`, …) so your library
-  isn't polluted with junk.
-- **Your originals are never modified or moved.** Geotags you add by hand live in PhotoMap's
-  own DB (a `geo_source` flag keeps a rescan from ever clobbering them).
+**PhotoMap is a viewer, not a photo manager — it does not replace Synology Photos.**
+Synology Photos keeps doing all the gruntwork; PhotoMap just presents what's already there.
+
+| Synology Photos does the work | PhotoMap just views it |
+|---|---|
+| Upload & backup from your phone | Reads the same files, **read-only** |
+| Stores your files & folder structure | A Google-Photos-style timeline + map |
+| Generates thumbnails (in `@eaDir`) | Albums, search, tags, metadata panel |
+| De-dupe, mobile apps, sharing | Puts your **videos** on the map (GPS) |
+
+- It **rides Synology's structure** — a recursive, read-only scan of the folder tree
+  Synology already maintains (`/volume1/photo`, or a user's `Photos`), skipping Synology's
+  own system folders (`@eaDir`, `#recycle`, …) so your library isn't polluted with junk.
+- **Your originals are never modified or moved.** The only things PhotoMap stores are its
+  own index and any geotags you add by hand (`geo_source=manual`, never clobbered by a rescan).
 
 ## The headline: video on the map
 
