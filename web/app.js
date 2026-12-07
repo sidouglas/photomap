@@ -496,6 +496,9 @@ async function afterGeoChange(id) {
   hideInfo();
   if (infoOpen) showInfo();
   if (mapInited) initMap();
+  // Refresh the timeline so location badges and the "Located only" filter
+  // reflect the change (a set item gains a badge; a cleared one may drop out).
+  resetTimeline();
 }
 
 // Map-pick editor for manual geotags.
