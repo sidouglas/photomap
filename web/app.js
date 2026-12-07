@@ -375,9 +375,14 @@ async function showInfo() {
   const cg = panel.querySelector(".cleargeo");
   if (cg) cg.onclick = async (e) => {
     e.preventDefault();
-    const res = await fetch(`/api/media/${m.id}/location`, { method: "DELETE" });
-    if (!res.ok) { toast("Couldn't clear location"); return; }
-    afterGeoChange(m.id);
+    try {
+      const res = await fetch(`/api/media/${m.id}/location`, { method: "DELETE" });
+      if (!res.ok) throw new Error("clear failed");
+      afterGeoChange(m.id);
+    } catch {
+      // Report a failed request (incl. a rejected fetch) instead of failing silently.
+      toast("Couldn't clear location");
+    }
   };
   wireTags(panel, m);
 }
