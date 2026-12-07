@@ -504,42 +504,53 @@ async function afterGeoChange(id) {
 // Map-pick editor for manual geotags.
 let pickMap;
 function openGeoPicker(m) {
+  // Clicking/panning a repeated copy of the world yields lng outside [-180,180].
+  const wrapLon = (lng) => ((lng + 180) % 360 + 360) % 360 - 180;
   const lat = m.lat != null ? m.lat : 20, lon = m.lon != null ? m.lon : 0, z = m.lat != null ? 12 : 2;
   const ov = document.createElement("div");
   ov.className = "geopicker";
   ov.innerHTML =
-    `<div class="gp-box" onclick="event.stopPropagation()">
-       <div class="gp-head">Click the map to set this item's location</div>
-       <div class="gp-map" id="gpMap"></div>
+    `<div class="gp-box" role="dialog" aria-modal="true" aria-label="Set location" onclick="event.stopPropagation()">
+       <div class="gp-head">Click the map — or focus it and pan with the arrow keys — to set this item's location.</div>
+       <div class="gp-map" id="gpMap" tabindex="0"></div>
        <div class="gp-foot"><span class="gp-coord" id="gpCoord">${m.lat != null ? m.lat.toFixed(5) + ", " + m.lon.toFixed(5) : "No location picked"}</span>
-         <span class="gp-actions"><button class="btn" id="gpCancel">Cancel</button><button class="btn active" id="gpSave" disabled>Save</button></span></div>
+         <span class="gp-actions"><button class="btn" id="gpCancel">Cancel</button><button class="btn" id="gpCenter">Use map centre</button><button class="btn active" id="gpSave" disabled>Save</button></span></div>
      </div>`;
   ov.addEventListener("click", () => closeGeoPicker(ov));
   document.body.appendChild(ov);
 
-  // While the picker is open, capture nav keys so they don't reach the viewer:
-  // Escape closes the picker; arrows don't navigate to another item.
+  // Keep nav keys from reaching the viewer: Escape closes the picker; arrows
+  // pan the focused map (Leaflet handles them first, lower in the tree) but
+  // must not fall through to lightbox navigation. On the overlay in the bubble
+  // phase so Leaflet still sees the keys.
   ov._onKey = (e) => {
     if (e.key === "Escape") { e.stopPropagation(); closeGeoPicker(ov); }
-    else if (e.key === "ArrowLeft" || e.key === "ArrowRight") e.stopPropagation();
+    else if (e.key.startsWith("Arrow")) e.stopPropagation();
   };
-  document.addEventListener("keydown", ov._onKey, true);
+  ov.addEventListener("keydown", ov._onKey);
 
   pickMap = L.map("gpMap").setView([lat, lon], z);
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap" }).addTo(pickMap);
   let marker = m.lat != null ? L.marker([lat, lon]).addTo(pickMap) : null;
   let picked = m.lat != null ? { lat, lon } : null;
   setTimeout(() => pickMap.invalidateSize(), 60);
+  // Move focus into the picker so arrow-key panning works and keys stay captured.
+  pickMap.getContainer().focus();
 
-  pickMap.on("click", (e) => {
-    // Clicking a repeated copy of the world yields lng outside [-180,180]; wrap it.
-    const lon = ((e.latlng.lng + 180) % 360 + 360) % 360 - 180;
-    picked = { lat: e.latlng.lat, lon };
+  const pick = (plat, plng) => {
+    picked = { lat: plat, lon: wrapLon(plng) };
     const ll = [picked.lat, picked.lon];
     if (marker) marker.setLatLng(ll); else marker = L.marker(ll).addTo(pickMap);
     ov.querySelector("#gpCoord").textContent = picked.lat.toFixed(5) + ", " + picked.lon.toFixed(5);
     ov.querySelector("#gpSave").disabled = false;
-  });
+  };
+
+  pickMap.on("click", (e) => pick(e.latlng.lat, e.latlng.lng));
+  ov.querySelector("#gpCenter").onclick = (e) => {
+    e.stopPropagation();
+    const c = pickMap.getCenter();
+    pick(c.lat, c.lng);
+  };
   ov.querySelector("#gpCancel").onclick = (e) => { e.stopPropagation(); closeGeoPicker(ov); };
   ov.querySelector("#gpSave").onclick = async (e) => {
     e.stopPropagation();
@@ -557,7 +568,7 @@ function openGeoPicker(m) {
   };
 }
 function closeGeoPicker(ov) {
-  if (ov && ov._onKey) document.removeEventListener("keydown", ov._onKey, true);
+  if (ov && ov._onKey) ov.removeEventListener("keydown", ov._onKey);
   if (pickMap) { pickMap.remove(); pickMap = null; }
   ov.remove();
 }
