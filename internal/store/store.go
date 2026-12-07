@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"photomap/internal/media"
 
@@ -54,7 +55,7 @@ CREATE TABLE IF NOT EXISTS album_items (
 CREATE TABLE IF NOT EXISTS tags (
   id      INTEGER PRIMARY KEY AUTOINCREMENT,
   name    TEXT NOT NULL,
-  name_ci TEXT NOT NULL DEFAULT ''   -- Unicode case-folded key (Go strings.ToLower)
+  name_ci TEXT NOT NULL DEFAULT ''   -- Unicode case-folded key (see foldTag)
 );
 CREATE TABLE IF NOT EXISTS media_tags (
   media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
@@ -87,23 +88,96 @@ func Open(path string) (*DB, error) {
 		sdb.Close()
 		return nil, fmt.Errorf("schema: %w", err)
 	}
-	migrate(sdb)
+	if err := migrate(sdb); err != nil {
+		sdb.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
 	return &DB{sql: sdb}, nil
 }
 
 // migrate applies additive column changes for DBs created by an earlier
 // version. A duplicate-column error just means the column is already there.
-func migrate(sdb *sql.DB) {
+func migrate(sdb *sql.DB) error {
 	for _, stmt := range []string{
 		`ALTER TABLE media ADD COLUMN codec TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE media ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE tags ADD COLUMN name_ci TEXT NOT NULL DEFAULT ''`,
-		`UPDATE tags SET name_ci = lower(name) WHERE name_ci = ''`,
 	} {
 		_, _ = sdb.Exec(stmt) // ignore "duplicate column name" / no-ops
 	}
-	// Unicode-folded uniqueness for tags (ASCII NOCASE isn't enough).
-	_, _ = sdb.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tags_ci ON tags(name_ci)`)
+	// (Re)compute name_ci with foldTag and enforce Unicode-folded uniqueness.
+	// Older DBs populated name_ci with SQLite lower() or Go strings.ToLower,
+	// neither of which matches foldTag for non-ASCII letters, so we recompute
+	// every key and merge any tags that now collide.
+	return refoldTags(sdb)
+}
+
+// refoldTags recomputes every tag's name_ci with foldTag, merges tags whose
+// keys now collide (keeping the lowest id and unioning their associations),
+// then rebuilds the unique index. It is idempotent.
+func refoldTags(sdb *sql.DB) error {
+	tx, err := sdb.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Drop uniqueness first so interim duplicate keys don't abort the update.
+	if _, err := tx.Exec(`DROP INDEX IF EXISTS idx_tags_ci`); err != nil {
+		return err
+	}
+	rows, err := tx.Query(`SELECT id, name FROM tags`)
+	if err != nil {
+		return err
+	}
+	type tag struct {
+		id   int64
+		name string
+	}
+	var all []tag
+	for rows.Next() {
+		var t tag
+		if err := rows.Scan(&t.id, &t.name); err != nil {
+			rows.Close()
+			return err
+		}
+		all = append(all, t)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	// Canonical (surviving) tag id per folded key: the lowest id.
+	keep := map[string]int64{}
+	for _, t := range all {
+		k := foldTag(t.name)
+		if cur, ok := keep[k]; !ok || t.id < cur {
+			keep[k] = t.id
+		}
+	}
+	for _, t := range all {
+		k := foldTag(t.name)
+		if t.id == keep[k] {
+			if _, err := tx.Exec(`UPDATE tags SET name_ci=? WHERE id=?`, k, t.id); err != nil {
+				return err
+			}
+			continue
+		}
+		// Duplicate spelling: move its associations onto the survivor (a media
+		// item may already carry both), then drop the loser.
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO media_tags(media_id, tag_id)
+			SELECT media_id, ? FROM media_tags WHERE tag_id=?`, keep[k], t.id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM tags WHERE id=?`, t.id); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`CREATE UNIQUE INDEX idx_tags_ci ON tags(name_ci)`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (d *DB) Close() error { return d.sql.Close() }
@@ -319,8 +393,29 @@ func (d *DB) RemoveTag(mediaID int64, name string) error {
 	return err
 }
 
-// foldTag is the canonical, Unicode case-folded key for a tag name.
-func foldTag(name string) string { return strings.ToLower(strings.TrimSpace(name)) }
+// foldTag is the canonical, Unicode case-folded key for a tag name. Unlike
+// strings.ToLower it is a true case fold: every rune is mapped to the smallest
+// member of its Unicode simple-fold orbit, so all case variants of a letter
+// collapse together (e.g. Greek Σ, σ and ς, which ToLower keeps apart).
+func foldTag(name string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(name) {
+		b.WriteRune(foldRune(r))
+	}
+	return b.String()
+}
+
+// foldRune returns the smallest rune case-equivalent to r under Unicode simple
+// case folding (its SimpleFold orbit), giving one canonical rune per letter.
+func foldRune(r rune) rune {
+	min := r
+	for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+		if f < min {
+			min = f
+		}
+	}
+	return min
+}
 
 // TagsFor returns an item's tag names, alphabetical.
 func (d *DB) TagsFor(mediaID int64) ([]string, error) {
