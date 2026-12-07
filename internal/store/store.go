@@ -6,7 +6,9 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
+	"unicode"
 
 	"photomap/internal/media"
 
@@ -50,6 +52,17 @@ CREATE TABLE IF NOT EXISTS album_items (
   position INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (album_id, media_id)
 );
+CREATE TABLE IF NOT EXISTS tags (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  name    TEXT NOT NULL,
+  name_ci TEXT NOT NULL DEFAULT ''   -- Unicode case-folded key (see foldTag)
+);
+CREATE TABLE IF NOT EXISTS media_tags (
+  media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+  tag_id   INTEGER NOT NULL REFERENCES tags(id)  ON DELETE CASCADE,
+  PRIMARY KEY (media_id, tag_id)
+);
+
 CREATE TABLE IF NOT EXISTS scan_runs (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   started_at  INTEGER NOT NULL,
@@ -75,19 +88,96 @@ func Open(path string) (*DB, error) {
 		sdb.Close()
 		return nil, fmt.Errorf("schema: %w", err)
 	}
-	migrate(sdb)
+	if err := migrate(sdb); err != nil {
+		sdb.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
 	return &DB{sql: sdb}, nil
 }
 
 // migrate applies additive column changes for DBs created by an earlier
 // version. A duplicate-column error just means the column is already there.
-func migrate(sdb *sql.DB) {
+func migrate(sdb *sql.DB) error {
 	for _, stmt := range []string{
 		`ALTER TABLE media ADD COLUMN codec TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE media ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE tags ADD COLUMN name_ci TEXT NOT NULL DEFAULT ''`,
 	} {
-		_, _ = sdb.Exec(stmt) // ignore "duplicate column name"
+		_, _ = sdb.Exec(stmt) // ignore "duplicate column name" / no-ops
 	}
+	// (Re)compute name_ci with foldTag and enforce Unicode-folded uniqueness.
+	// Older DBs populated name_ci with SQLite lower() or Go strings.ToLower,
+	// neither of which matches foldTag for non-ASCII letters, so we recompute
+	// every key and merge any tags that now collide.
+	return refoldTags(sdb)
+}
+
+// refoldTags recomputes every tag's name_ci with foldTag, merges tags whose
+// keys now collide (keeping the lowest id and unioning their associations),
+// then rebuilds the unique index. It is idempotent.
+func refoldTags(sdb *sql.DB) error {
+	tx, err := sdb.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Drop uniqueness first so interim duplicate keys don't abort the update.
+	if _, err := tx.Exec(`DROP INDEX IF EXISTS idx_tags_ci`); err != nil {
+		return err
+	}
+	rows, err := tx.Query(`SELECT id, name FROM tags`)
+	if err != nil {
+		return err
+	}
+	type tag struct {
+		id   int64
+		name string
+	}
+	var all []tag
+	for rows.Next() {
+		var t tag
+		if err := rows.Scan(&t.id, &t.name); err != nil {
+			rows.Close()
+			return err
+		}
+		all = append(all, t)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	// Canonical (surviving) tag id per folded key: the lowest id.
+	keep := map[string]int64{}
+	for _, t := range all {
+		k := foldTag(t.name)
+		if cur, ok := keep[k]; !ok || t.id < cur {
+			keep[k] = t.id
+		}
+	}
+	for _, t := range all {
+		k := foldTag(t.name)
+		if t.id == keep[k] {
+			if _, err := tx.Exec(`UPDATE tags SET name_ci=? WHERE id=?`, k, t.id); err != nil {
+				return err
+			}
+			continue
+		}
+		// Duplicate spelling: move its associations onto the survivor (a media
+		// item may already carry both), then drop the loser.
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO media_tags(media_id, tag_id)
+			SELECT media_id, ? FROM media_tags WHERE tag_id=?`, keep[k], t.id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM tags WHERE id=?`, t.id); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`CREATE UNIQUE INDEX idx_tags_ci ON tags(name_ci)`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (d *DB) Close() error { return d.sql.Close() }
@@ -167,6 +257,7 @@ type ListFilter struct {
 	Kind     media.Kind // "" = any
 	Query    string     // substring match on path/camera
 	AlbumID  int64      // 0 = not filtered by album
+	Tag      string     // "" = not filtered by tag
 	Limit    int
 	Offset   int
 }
@@ -180,6 +271,11 @@ func (d *DB) List(f ListFilter) ([]media.Item, error) {
 	if f.AlbumID != 0 {
 		q += ` JOIN album_items ai ON ai.media_id = m.id AND ai.album_id = ?`
 		args = append(args, f.AlbumID)
+	}
+	if f.Tag != "" {
+		q += ` JOIN media_tags mt ON mt.media_id = m.id
+		       JOIN tags t ON t.id = mt.tag_id AND t.name_ci = ?`
+		args = append(args, foldTag(f.Tag))
 	}
 	q += ` WHERE 1=1`
 	if !f.From.IsZero() {
@@ -252,6 +348,110 @@ func scanItems(rows *sql.Rows) ([]media.Item, error) {
 			return nil, err
 		}
 		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+// --- tags ---
+
+type Tag struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// AddTags attaches tags (by name, trimmed; created if new) to a media item.
+func (d *DB) AddTags(mediaID int64, names []string) error {
+	tx, err := d.sql.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, raw := range names {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+		ci := foldTag(name)
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO tags(name, name_ci) VALUES(?,?)`, name, ci); err != nil {
+			return err
+		}
+		var tagID int64
+		if err := tx.QueryRow(`SELECT id FROM tags WHERE name_ci=?`, ci).Scan(&tagID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO media_tags(media_id, tag_id) VALUES(?,?)`, mediaID, tagID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// RemoveTag detaches a tag (by name, case-insensitive) from a media item.
+func (d *DB) RemoveTag(mediaID int64, name string) error {
+	_, err := d.sql.Exec(`DELETE FROM media_tags WHERE media_id=? AND tag_id=
+		(SELECT id FROM tags WHERE name_ci=?)`, mediaID, foldTag(name))
+	return err
+}
+
+// foldTag is the canonical, Unicode case-folded key for a tag name. Unlike
+// strings.ToLower it is a true case fold: every rune is mapped to the smallest
+// member of its Unicode simple-fold orbit, so all case variants of a letter
+// collapse together (e.g. Greek Σ, σ and ς, which ToLower keeps apart).
+func foldTag(name string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(name) {
+		b.WriteRune(foldRune(r))
+	}
+	return b.String()
+}
+
+// foldRune returns the smallest rune case-equivalent to r under Unicode simple
+// case folding (its SimpleFold orbit), giving one canonical rune per letter.
+func foldRune(r rune) rune {
+	min := r
+	for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+		if f < min {
+			min = f
+		}
+	}
+	return min
+}
+
+// TagsFor returns an item's tag names, alphabetical.
+func (d *DB) TagsFor(mediaID int64) ([]string, error) {
+	rows, err := d.sql.Query(`SELECT t.name FROM tags t
+		JOIN media_tags mt ON mt.tag_id=t.id WHERE mt.media_id=? ORDER BY t.name COLLATE NOCASE`, mediaID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+// ListTags returns all tags with their item counts, most-used first.
+func (d *DB) ListTags() ([]Tag, error) {
+	rows, err := d.sql.Query(`SELECT t.name, COUNT(mt.media_id) c FROM tags t
+		LEFT JOIN media_tags mt ON mt.tag_id=t.id
+		GROUP BY t.id, t.name ORDER BY c DESC, t.name COLLATE NOCASE`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Tag{}
+	for rows.Next() {
+		var t Tag
+		if err := rows.Scan(&t.Name, &t.Count); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
 	}
 	return out, rows.Err()
 }
@@ -344,6 +544,18 @@ func (d *DB) AddToAlbum(albumID int64, mediaIDs []int64) error {
 
 func (d *DB) RemoveFromAlbum(albumID, mediaID int64) error {
 	_, err := d.sql.Exec(`DELETE FROM album_items WHERE album_id=? AND media_id=?`, albumID, mediaID)
+	return err
+}
+
+// SetLocation overwrites an item's coordinates and geo source. Pass nil
+// lat/lon with GeoNone to clear a location.
+func (d *DB) SetLocation(id int64, lat, lon *float64, source media.GeoSource) error {
+	var la, lo any
+	if lat != nil && lon != nil {
+		la, lo = *lat, *lon
+	}
+	_, err := d.sql.Exec(`UPDATE media SET lat=?, lon=?, geo_source=? WHERE id=?`,
+		la, lo, string(source), id)
 	return err
 }
 

@@ -4,6 +4,16 @@ const $ = (s) => document.querySelector(s);
 const api = (p) => fetch(p).then((r) => r.json());
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
+// transient status message (used to report failed writes)
+function toast(msg) {
+  let t = document.getElementById("toast");
+  if (!t) { t = document.createElement("div"); t.id = "toast"; document.body.appendChild(t); }
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(t._h);
+  t._h = setTimeout(() => t.classList.remove("show"), 2800);
+}
+
 const views = { timeline: $("#timeline"), map: $("#map"), albums: $("#albums") };
 let mapInited = false;
 const state = { album: null };
@@ -39,7 +49,13 @@ function route() {
   if (a === "map") activateView("map");
   else if (a === "album" && b) { activateView("albums"); openAlbum(b); }
   else if (a === "albums") { activateView("albums"); renderAlbumList(); }
-  else { activateView("timeline"); }
+  else if (a === "tag" && b) {
+    activateView("timeline");
+    $("#search").value = "tag:" + decodeURIComponent(b);
+    resetTimeline();
+  } else {
+    activateView("timeline");
+  }
   baseHash = location.hash || "#/";
 }
 
@@ -120,18 +136,28 @@ function appendGrouped(container, items, groupRef, ctx) {
 // ---- timeline (filtered + paginated) ----
 const PAGE = 200;
 const tl = { offset: 0, loading: false, done: false, group: { key: null, grid: null } };
+let tlGen = 0; // bumped on every reset; in-flight loads from an older gen are discarded
 
 function timelineParams() {
   const p = new URLSearchParams();
-  const q = $("#search").value.trim();
+  const raw = $("#search").value.trim();
   const kind = $("#kindFilter").value;
-  if (q) p.set("q", q);
+  const tagMatch = raw.match(/^tag:(.+)$/i); // `tag:beach` filters by tag
+  if (tagMatch) p.set("tag", tagMatch[1].trim());
+  else if (raw) p.set("q", raw);
   if (kind) p.set("kind", kind);
   if ($("#geoFilter").checked) p.set("geo", "1");
   return p;
 }
 
+// Filter the timeline to a tag (shareable via #/tag/<name>).
+function filterByTag(name) {
+  closeLightboxUI();
+  location.hash = `#/tag/${encodeURIComponent(name)}`;
+}
+
 function resetTimeline() {
+  tlGen++;
   Object.assign(tl, { offset: 0, loading: false, done: false, group: { key: null, grid: null } });
   timelineItems = [];
   views.timeline.innerHTML = `<div id="sentinel"></div>`;
@@ -141,10 +167,12 @@ function resetTimeline() {
 
 async function loadMore() {
   if (tl.loading || tl.done) return;
+  const myGen = tlGen;
   tl.loading = true;
   const p = timelineParams();
   p.set("limit", PAGE); p.set("offset", tl.offset);
   const items = await api(`/api/media?${p}`);
+  if (myGen !== tlGen) return; // a newer reset superseded this load — discard it
   if (items.length < PAGE) tl.done = true;
   tl.offset += items.length;
   if (!items.length && tl.offset === 0) {
@@ -224,8 +252,13 @@ async function openAlbum(id) {
     <div id="albumItems"></div>`;
   el.querySelector(".back").onclick = () => { location.hash = "#/albums"; };
   el.querySelector("#delAlbum").onclick = async () => {
-    await fetch(`/api/albums/${album.id}`, { method: "DELETE" });
-    location.hash = "#/albums";
+    try {
+      const res = await fetch(`/api/albums/${album.id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("delete failed");
+      location.hash = "#/albums";
+    } catch {
+      toast("Couldn't delete album");
+    }
   };
   const container = el.querySelector("#albumItems");
   const items = await api(`/api/media?album=${album.id}&limit=1000`);
@@ -238,8 +271,13 @@ async function openAlbum(id) {
   appendGrouped(container, items, group, {
     list: items,
     onRemove: async (it, cellEl) => {
-      await fetch(`/api/albums/${album.id}/items/${it.id}`, { method: "DELETE" });
-      cellEl.remove();
+      try {
+        const res = await fetch(`/api/albums/${album.id}/items/${it.id}`, { method: "DELETE" });
+        if (!res.ok) throw new Error("remove failed");
+        cellEl.remove();
+      } catch {
+        toast("Couldn't remove from album");
+      }
     },
   });
 }
@@ -253,6 +291,9 @@ $("#lbNext").addEventListener("click", (e) => { e.stopPropagation(); lbNav(1); }
 lb.addEventListener("click", (e) => { if (e.target === lb) closeLightbox(); });
 document.addEventListener("keydown", (e) => {
   if (!lb.classList.contains("open")) return;
+  // Don't hijack typing — let arrows move the caret and Escape stay in the field.
+  const t = e.target;
+  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
   if (e.key === "Escape") closeLightbox();
   else if (e.key === "ArrowLeft") lbNav(-1);
   else if (e.key === "ArrowRight") lbNav(1);
@@ -339,6 +380,79 @@ async function showInfo() {
   panel.addEventListener("click", (e) => e.stopPropagation());
   panel.innerHTML = renderInfo(m);
   lbBody.appendChild(panel);
+  const eg = panel.querySelector(".editgeo");
+  if (eg) eg.onclick = (e) => { e.preventDefault(); openGeoPicker(m); };
+  const cg = panel.querySelector(".cleargeo");
+  if (cg) cg.onclick = async (e) => {
+    e.preventDefault();
+    try {
+      const res = await fetch(`/api/media/${m.id}/location`, { method: "DELETE" });
+      if (!res.ok) throw new Error("clear failed");
+      afterGeoChange(m.id);
+    } catch {
+      // Report a failed request (incl. a rejected fetch) instead of failing silently.
+      toast("Couldn't clear location");
+    }
+  };
+  wireTags(panel, m);
+}
+
+function wireTags(panel, m) {
+  const chips = panel.querySelector("#tagchips");
+  const input = panel.querySelector("#tagInput");
+  // autocomplete from existing tags
+  api("/api/tags").then((tags) => {
+    const dl = panel.querySelector("#taglist");
+    if (dl) dl.innerHTML = tags.map((t) => `<option value="${esc(t.name)}">`).join("");
+  });
+  const render = (tags) => {
+    chips.innerHTML = (tags || []).map(tagChip).join("");
+    chips.querySelectorAll(".tagchip").forEach(bindChip);
+  };
+  // Serialize mutations and their rendering: a fast second edit must never let
+  // a delayed earlier response overwrite the newer chips.
+  let chain = Promise.resolve();
+  function bindChip(chip) {
+    chip.querySelector(".t").onclick = () => filterByTag(chip.dataset.tag);
+    chip.querySelector(".x").onclick = (e) => {
+      e.stopPropagation();
+      const name = chip.dataset.tag;
+      chain = chain.then(async () => {
+        try {
+          const res = await fetch(`/api/media/${m.id}/tags?name=${encodeURIComponent(name)}`, { method: "DELETE" });
+          if (!res.ok) throw new Error("remove failed");
+          chip.remove();
+        } catch {
+          // Swallow so a failed request (incl. a rejected fetch) doesn't leave
+          // the queue rejected and silently drop later edits.
+          toast("Couldn't remove tag");
+        }
+      });
+    };
+  }
+  chips.querySelectorAll(".tagchip").forEach(bindChip);
+  input.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    const name = input.value.trim();
+    if (!name) return;
+    input.value = "";
+    chain = chain.then(async () => {
+      try {
+        const res = await fetch(`/api/media/${m.id}/tags`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tags: [name] }),
+        });
+        if (!res.ok) throw new Error("add failed");
+        const data = await res.json();
+        render(data.tags);
+      } catch {
+        // Swallow so a failed request (incl. a rejected fetch) doesn't leave
+        // the queue rejected and silently drop later edits.
+        toast("Couldn't add tag");
+        if (input.value === "") input.value = name; // restore only if the user hasn't typed more
+      }
+    });
+  });
 }
 
 function hideInfo() {
@@ -370,13 +484,129 @@ function renderInfo(m) {
     for (const d of (m.details || [])) html += row(d.label, d.value);
   }
 
+  html += `<div class="ihead">Location</div>`;
   if (m.lat != null) {
-    html += `<div class="ihead">Location</div>`;
+    if (m.place) html += row("Place", m.place);
     html += row("Coordinates", `${m.lat.toFixed(5)}, ${m.lon.toFixed(5)}`);
     html += row("Source", m.geo_source === "manual" ? "Set manually" : "From file");
     html += `<div class="irow"><span class="k"></span><span class="v"><a href="https://www.openstreetmap.org/?mlat=${m.lat}&mlon=${m.lon}#map=15/${m.lat}/${m.lon}" target="_blank" rel="noreferrer">Open in OpenStreetMap ↗</a></span></div>`;
+    html += `<div class="irow"><span class="k"></span><span class="v"><a href="#" class="editgeo">Edit location</a>` +
+      (m.geo_source === "manual" ? ` · <a href="#" class="cleargeo">Clear</a>` : ``) + `</span></div>`;
+  } else {
+    html += `<div class="irow"><span class="v"><a href="#" class="editgeo">+ Set location</a></span></div>`;
   }
+
+  html += `<div class="ihead">Tags</div>`;
+  html += `<div class="tagchips" id="tagchips">${(m.tags || []).map(tagChip).join("")}</div>`;
+  html += `<input id="tagInput" class="taginput" placeholder="Add a tag…" list="taglist" autocomplete="off">`;
+  html += `<datalist id="taglist"></datalist>`;
   return html;
+}
+
+function tagChip(name) {
+  const n = esc(name);
+  return `<span class="tagchip" data-tag="${n}">` +
+    `<button type="button" class="t" aria-label="Filter by tag ${n}">${n}</button>` +
+    `<button type="button" class="x" aria-label="Remove tag ${n}">×</button></span>`;
+}
+
+// After a location is set/cleared, refresh the panel, the open item, and the map.
+async function afterGeoChange(id) {
+  const fresh = await api(`/api/media/${id}`);
+  // Re-check after the await: the viewer may have closed or moved to another item.
+  if (currentItem && currentItem.id === id && fresh && fresh.id === id) {
+    currentItem.lat = fresh.lat; currentItem.lon = fresh.lon; currentItem.geo_source = fresh.geo_source;
+  }
+  hideInfo();
+  if (infoOpen) showInfo();
+  if (mapInited) initMap();
+  // Refresh the timeline so location badges and the "Located only" filter
+  // reflect the change (a set item gains a badge; a cleared one may drop out).
+  resetTimeline();
+}
+
+// Map-pick editor for manual geotags. Each picker owns its own Leaflet map
+// (stored on the overlay) so a stale save from a dismissed picker can't tear
+// down a newer one.
+function openGeoPicker(m) {
+  // Clicking/panning a repeated copy of the world yields lng outside [-180,180].
+  const wrapLon = (lng) => ((lng + 180) % 360 + 360) % 360 - 180;
+  const lat = m.lat != null ? m.lat : 20, lon = m.lon != null ? m.lon : 0, z = m.lat != null ? 12 : 2;
+  const ov = document.createElement("div");
+  ov.className = "geopicker";
+  ov.innerHTML =
+    `<div class="gp-box" role="dialog" aria-modal="true" aria-label="Set location" onclick="event.stopPropagation()">
+       <div class="gp-head">Click the map — or focus it and pan with the arrow keys — to set this item's location.</div>
+       <div class="gp-map" id="gpMap" tabindex="0"></div>
+       <div class="gp-foot"><span class="gp-coord" id="gpCoord">${m.lat != null ? m.lat.toFixed(5) + ", " + m.lon.toFixed(5) : "No location picked"}</span>
+         <span class="gp-actions"><button class="btn" id="gpCancel">Cancel</button><button class="btn" id="gpCenter">Use map centre</button><button class="btn active" id="gpSave" disabled>Save</button></span></div>
+     </div>`;
+  ov.addEventListener("click", () => closeGeoPicker(ov));
+  document.body.appendChild(ov);
+
+  // Keep nav keys from reaching the viewer: Escape closes the picker; arrows
+  // pan the focused map (Leaflet handles them first, lower in the tree) but
+  // must not fall through to lightbox navigation. On the overlay in the bubble
+  // phase so Leaflet still sees the keys.
+  ov._onKey = (e) => {
+    if (e.key === "Escape") { e.stopPropagation(); closeGeoPicker(ov); }
+    else if (e.key.startsWith("Arrow")) e.stopPropagation();
+  };
+  ov.addEventListener("keydown", ov._onKey);
+
+  const map = L.map("gpMap").setView([lat, lon], z);
+  ov._map = map;
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap" }).addTo(map);
+  let marker = m.lat != null ? L.marker([lat, lon]).addTo(map) : null;
+  let picked = m.lat != null ? { lat, lon } : null;
+  setTimeout(() => { if (ov.isConnected) map.invalidateSize(); }, 60);
+  // Move focus into the picker so arrow-key panning works and keys stay captured.
+  map.getContainer().focus();
+
+  const pick = (plat, plng) => {
+    picked = { lat: plat, lon: wrapLon(plng) };
+    const ll = [picked.lat, picked.lon];
+    if (marker) marker.setLatLng(ll); else marker = L.marker(ll).addTo(map);
+    ov.querySelector("#gpCoord").textContent = picked.lat.toFixed(5) + ", " + picked.lon.toFixed(5);
+    ov.querySelector("#gpSave").disabled = false;
+  };
+
+  map.on("click", (e) => pick(e.latlng.lat, e.latlng.lng));
+  ov.querySelector("#gpCenter").onclick = (e) => {
+    e.stopPropagation();
+    const c = map.getCenter();
+    pick(c.lat, c.lng);
+  };
+  ov.querySelector("#gpCancel").onclick = (e) => { e.stopPropagation(); closeGeoPicker(ov); };
+  ov.querySelector("#gpSave").onclick = async (e) => {
+    e.stopPropagation();
+    if (!picked) return;
+    const saveBtn = ov.querySelector("#gpSave");
+    saveBtn.disabled = true; // guard against a double submit
+    let res;
+    try {
+      res = await fetch(`/api/media/${m.id}/location`, {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lat: picked.lat, lon: picked.lon }),
+      });
+    } catch {
+      res = null; // a dropped request shouldn't leave Save stuck disabled
+    }
+    if (!res || !res.ok) { // keep the picker open so the pick isn't lost
+      ov.querySelector("#gpCoord").textContent = "Save failed — try again";
+      saveBtn.disabled = false;
+      return;
+    }
+    // The save succeeded server-side, so always refresh; only close this
+    // overlay if it's still the one on screen.
+    if (ov.isConnected) closeGeoPicker(ov);
+    afterGeoChange(m.id);
+  };
+}
+function closeGeoPicker(ov) {
+  if (ov && ov._onKey) ov.removeEventListener("keydown", ov._onKey);
+  if (ov && ov._map) { ov._map.remove(); ov._map = null; }
+  ov.remove();
 }
 function closeLightbox() {
   // Navigate back to the base view so the URL stays correct and shareable.
