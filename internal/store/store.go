@@ -62,6 +62,13 @@ CREATE TABLE IF NOT EXISTS media_tags (
   tag_id   INTEGER NOT NULL REFERENCES tags(id)  ON DELETE CASCADE,
   PRIMARY KEY (media_id, tag_id)
 );
+-- The PRIMARY KEY leads with media_id, so it can't serve a tag_id-first lookup.
+-- Without this index, ListTags' "JOIN media_tags ON tag_id=?" (run on every
+-- tag-panel open) makes SQLite rebuild a transient index over the whole join
+-- table per call. (tag_id, media_id) also covers COUNT(media_id) and the tags
+-- ON DELETE CASCADE. IF NOT EXISTS + schema-on-open means existing DBs pick it
+-- up on next launch with no separate migration.
+CREATE INDEX IF NOT EXISTS idx_media_tags_tag ON media_tags(tag_id, media_id);
 
 CREATE TABLE IF NOT EXISTS scan_runs (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,

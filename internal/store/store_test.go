@@ -3,6 +3,7 @@ package store
 import (
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -123,5 +124,46 @@ func TestRefoldTagsMerge(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("associations = %v, want %v", got, want)
 		}
+	}
+}
+
+// TestListTagsUsesIndex guards idx_media_tags_tag: the tag-list join must use
+// the persistent index, not a per-call AUTOMATIC index built by scanning the
+// whole media_tags table. Runs on every tag-panel open, so it must stay cheap
+// as the join table grows.
+func TestListTagsUsesIndex(t *testing.T) {
+	d, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer d.sql.Close()
+
+	const q = `SELECT t.name, COUNT(mt.media_id) c FROM tags t
+		LEFT JOIN media_tags mt ON mt.tag_id=t.id
+		GROUP BY t.id, t.name ORDER BY c DESC, t.name COLLATE NOCASE`
+	rows, err := d.sql.Query("EXPLAIN QUERY PLAN " + q)
+	if err != nil {
+		t.Fatalf("explain: %v", err)
+	}
+	defer rows.Close()
+	var sawIndex bool
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(detail, "AUTOMATIC") {
+			t.Errorf("ListTags builds a transient index (missing idx_media_tags_tag?): %q", detail)
+		}
+		if strings.Contains(detail, "idx_media_tags_tag") {
+			sawIndex = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !sawIndex {
+		t.Error("ListTags plan does not use idx_media_tags_tag")
 	}
 }
