@@ -403,9 +403,15 @@ function wireTags(panel, m) {
       e.stopPropagation();
       const name = chip.dataset.tag;
       chain = chain.then(async () => {
-        const res = await fetch(`/api/media/${m.id}/tags?name=${encodeURIComponent(name)}`, { method: "DELETE" });
-        if (!res.ok) { toast("Couldn't remove tag"); return; }
-        chip.remove();
+        try {
+          const res = await fetch(`/api/media/${m.id}/tags?name=${encodeURIComponent(name)}`, { method: "DELETE" });
+          if (!res.ok) throw new Error("remove failed");
+          chip.remove();
+        } catch {
+          // Swallow so a failed request (incl. a rejected fetch) doesn't leave
+          // the queue rejected and silently drop later edits.
+          toast("Couldn't remove tag");
+        }
       });
     };
   }
@@ -416,17 +422,20 @@ function wireTags(panel, m) {
     if (!name) return;
     input.value = "";
     chain = chain.then(async () => {
-      const res = await fetch(`/api/media/${m.id}/tags`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tags: [name] }),
-      });
-      if (!res.ok) {
+      try {
+        const res = await fetch(`/api/media/${m.id}/tags`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tags: [name] }),
+        });
+        if (!res.ok) throw new Error("add failed");
+        const data = await res.json();
+        render(data.tags);
+      } catch {
+        // Swallow so a failed request (incl. a rejected fetch) doesn't leave
+        // the queue rejected and silently drop later edits.
         toast("Couldn't add tag");
         if (input.value === "") input.value = name; // restore only if the user hasn't typed more
-        return;
       }
-      const data = await res.json();
-      render(data.tags);
     });
   });
 }
