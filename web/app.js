@@ -501,8 +501,9 @@ async function afterGeoChange(id) {
   resetTimeline();
 }
 
-// Map-pick editor for manual geotags.
-let pickMap;
+// Map-pick editor for manual geotags. Each picker owns its own Leaflet map
+// (stored on the overlay) so a stale save from a dismissed picker can't tear
+// down a newer one.
 function openGeoPicker(m) {
   // Clicking/panning a repeated copy of the world yields lng outside [-180,180].
   const wrapLon = (lng) => ((lng + 180) % 360 + 360) % 360 - 180;
@@ -529,47 +530,53 @@ function openGeoPicker(m) {
   };
   ov.addEventListener("keydown", ov._onKey);
 
-  pickMap = L.map("gpMap").setView([lat, lon], z);
-  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap" }).addTo(pickMap);
-  let marker = m.lat != null ? L.marker([lat, lon]).addTo(pickMap) : null;
+  const map = L.map("gpMap").setView([lat, lon], z);
+  ov._map = map;
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap" }).addTo(map);
+  let marker = m.lat != null ? L.marker([lat, lon]).addTo(map) : null;
   let picked = m.lat != null ? { lat, lon } : null;
-  setTimeout(() => pickMap.invalidateSize(), 60);
+  setTimeout(() => { if (ov.isConnected) map.invalidateSize(); }, 60);
   // Move focus into the picker so arrow-key panning works and keys stay captured.
-  pickMap.getContainer().focus();
+  map.getContainer().focus();
 
   const pick = (plat, plng) => {
     picked = { lat: plat, lon: wrapLon(plng) };
     const ll = [picked.lat, picked.lon];
-    if (marker) marker.setLatLng(ll); else marker = L.marker(ll).addTo(pickMap);
+    if (marker) marker.setLatLng(ll); else marker = L.marker(ll).addTo(map);
     ov.querySelector("#gpCoord").textContent = picked.lat.toFixed(5) + ", " + picked.lon.toFixed(5);
     ov.querySelector("#gpSave").disabled = false;
   };
 
-  pickMap.on("click", (e) => pick(e.latlng.lat, e.latlng.lng));
+  map.on("click", (e) => pick(e.latlng.lat, e.latlng.lng));
   ov.querySelector("#gpCenter").onclick = (e) => {
     e.stopPropagation();
-    const c = pickMap.getCenter();
+    const c = map.getCenter();
     pick(c.lat, c.lng);
   };
   ov.querySelector("#gpCancel").onclick = (e) => { e.stopPropagation(); closeGeoPicker(ov); };
   ov.querySelector("#gpSave").onclick = async (e) => {
     e.stopPropagation();
     if (!picked) return;
+    const saveBtn = ov.querySelector("#gpSave");
+    saveBtn.disabled = true; // guard against a double submit
     const res = await fetch(`/api/media/${m.id}/location`, {
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ lat: picked.lat, lon: picked.lon }),
     });
     if (!res.ok) { // keep the picker open so the pick isn't lost
       ov.querySelector("#gpCoord").textContent = "Save failed — try again";
+      saveBtn.disabled = false;
       return;
     }
-    closeGeoPicker(ov);
+    // The save succeeded server-side, so always refresh; only close this
+    // overlay if it's still the one on screen.
+    if (ov.isConnected) closeGeoPicker(ov);
     afterGeoChange(m.id);
   };
 }
 function closeGeoPicker(ov) {
   if (ov && ov._onKey) ov.removeEventListener("keydown", ov._onKey);
-  if (pickMap) { pickMap.remove(); pickMap = null; }
+  if (ov && ov._map) { ov._map.remove(); ov._map = null; }
   ov.remove();
 }
 function closeLightbox() {
