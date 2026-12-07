@@ -3,6 +3,7 @@ package store
 import (
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -123,5 +124,66 @@ func TestRefoldTagsMerge(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("associations = %v, want %v", got, want)
 		}
+	}
+}
+
+// TestListTagsUsesIndex guards idx_media_tags_tag: the tag-list join must use
+// the persistent index, not a per-call AUTOMATIC index built by scanning the
+// whole media_tags table. Runs on every tag-panel open, so it must stay cheap
+// as the join table grows.
+func TestListTagsUsesIndex(t *testing.T) {
+	d, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer d.sql.Close()
+
+	rows, err := d.sql.Query("EXPLAIN QUERY PLAN " + listTagsSQL)
+	if err != nil {
+		t.Fatalf("explain: %v", err)
+	}
+	defer rows.Close()
+	var sawIndex bool
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(detail, "AUTOMATIC") {
+			t.Errorf("ListTags builds a transient index (missing idx_media_tags_tag?): %q", detail)
+		}
+		if strings.Contains(detail, "idx_media_tags_tag") {
+			sawIndex = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !sawIndex {
+		t.Error("ListTags plan does not use idx_media_tags_tag")
+	}
+}
+
+// TestAlbumItemsMediaIndex guards idx_album_items_media: the media(id) ON DELETE
+// CASCADE looks up album_items by media_id, which the (album_id, media_id)
+// PRIMARY KEY can't serve, so without the index every pruned media row scans
+// the whole table.
+func TestAlbumItemsMediaIndex(t *testing.T) {
+	d, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer d.sql.Close()
+
+	var id, parent, notused int
+	var detail string
+	err = d.sql.QueryRow("EXPLAIN QUERY PLAN SELECT 1 FROM album_items WHERE media_id=?", 1).
+		Scan(&id, &parent, &notused, &detail)
+	if err != nil {
+		t.Fatalf("explain: %v", err)
+	}
+	if !strings.Contains(detail, "idx_album_items_media") {
+		t.Errorf("album_items media_id lookup does not use idx_album_items_media: %q", detail)
 	}
 }

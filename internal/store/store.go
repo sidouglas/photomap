@@ -52,6 +52,10 @@ CREATE TABLE IF NOT EXISTS album_items (
   position INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (album_id, media_id)
 );
+-- The PRIMARY KEY leads with album_id, so the media(id) ON DELETE CASCADE has
+-- no index on media_id: each media row the scan prunes would otherwise scan
+-- the whole album_items table.
+CREATE INDEX IF NOT EXISTS idx_album_items_media ON album_items(media_id);
 CREATE TABLE IF NOT EXISTS tags (
   id      INTEGER PRIMARY KEY AUTOINCREMENT,
   name    TEXT NOT NULL,
@@ -62,6 +66,13 @@ CREATE TABLE IF NOT EXISTS media_tags (
   tag_id   INTEGER NOT NULL REFERENCES tags(id)  ON DELETE CASCADE,
   PRIMARY KEY (media_id, tag_id)
 );
+-- The PRIMARY KEY leads with media_id, so it can't serve a tag_id-first lookup.
+-- Without this index, ListTags' "JOIN media_tags ON tag_id=?" (run on every
+-- tag-panel open) makes SQLite rebuild a transient index over the whole join
+-- table per call. (tag_id, media_id) also covers COUNT(media_id) and the tags
+-- ON DELETE CASCADE. IF NOT EXISTS + schema-on-open means existing DBs pick it
+-- up on next launch with no separate migration.
+CREATE INDEX IF NOT EXISTS idx_media_tags_tag ON media_tags(tag_id, media_id);
 
 CREATE TABLE IF NOT EXISTS scan_runs (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -436,11 +447,15 @@ func (d *DB) TagsFor(mediaID int64) ([]string, error) {
 	return out, rows.Err()
 }
 
+// listTagsSQL is shared with TestListTagsUsesIndex so the plan check always
+// covers the query ListTags actually runs.
+const listTagsSQL = `SELECT t.name, COUNT(mt.media_id) c FROM tags t
+	LEFT JOIN media_tags mt ON mt.tag_id=t.id
+	GROUP BY t.id, t.name ORDER BY c DESC, t.name COLLATE NOCASE`
+
 // ListTags returns all tags with their item counts, most-used first.
 func (d *DB) ListTags() ([]Tag, error) {
-	rows, err := d.sql.Query(`SELECT t.name, COUNT(mt.media_id) c FROM tags t
-		LEFT JOIN media_tags mt ON mt.tag_id=t.id
-		GROUP BY t.id, t.name ORDER BY c DESC, t.name COLLATE NOCASE`)
+	rows, err := d.sql.Query(listTagsSQL)
 	if err != nil {
 		return nil, err
 	}
