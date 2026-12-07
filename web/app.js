@@ -568,11 +568,16 @@ function openGeoPicker(m) {
     if (!picked) return;
     const saveBtn = ov.querySelector("#gpSave");
     saveBtn.disabled = true; // guard against a double submit
-    const res = await fetch(`/api/media/${m.id}/location`, {
-      method: "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ lat: picked.lat, lon: picked.lon }),
-    });
-    if (!res.ok) { // keep the picker open so the pick isn't lost
+    let res;
+    try {
+      res = await fetch(`/api/media/${m.id}/location`, {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lat: picked.lat, lon: picked.lon }),
+      });
+    } catch {
+      res = null; // a dropped request shouldn't leave Save stuck disabled
+    }
+    if (!res || !res.ok) { // keep the picker open so the pick isn't lost
       ov.querySelector("#gpCoord").textContent = "Save failed — try again";
       saveBtn.disabled = false;
       return;
