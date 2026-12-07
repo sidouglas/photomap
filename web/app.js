@@ -252,8 +252,13 @@ async function openAlbum(id) {
     <div id="albumItems"></div>`;
   el.querySelector(".back").onclick = () => { location.hash = "#/albums"; };
   el.querySelector("#delAlbum").onclick = async () => {
-    await fetch(`/api/albums/${album.id}`, { method: "DELETE" });
-    location.hash = "#/albums";
+    try {
+      const res = await fetch(`/api/albums/${album.id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("delete failed");
+      location.hash = "#/albums";
+    } catch {
+      toast("Couldn't delete album");
+    }
   };
   const container = el.querySelector("#albumItems");
   const items = await api(`/api/media?album=${album.id}&limit=1000`);
@@ -266,8 +271,13 @@ async function openAlbum(id) {
   appendGrouped(container, items, group, {
     list: items,
     onRemove: async (it, cellEl) => {
-      await fetch(`/api/albums/${album.id}/items/${it.id}`, { method: "DELETE" });
-      cellEl.remove();
+      try {
+        const res = await fetch(`/api/albums/${album.id}/items/${it.id}`, { method: "DELETE" });
+        if (!res.ok) throw new Error("remove failed");
+        cellEl.remove();
+      } catch {
+        toast("Couldn't remove from album");
+      }
     },
   });
 }
