@@ -138,10 +138,7 @@ func TestListTagsUsesIndex(t *testing.T) {
 	}
 	defer d.sql.Close()
 
-	const q = `SELECT t.name, COUNT(mt.media_id) c FROM tags t
-		LEFT JOIN media_tags mt ON mt.tag_id=t.id
-		GROUP BY t.id, t.name ORDER BY c DESC, t.name COLLATE NOCASE`
-	rows, err := d.sql.Query("EXPLAIN QUERY PLAN " + q)
+	rows, err := d.sql.Query("EXPLAIN QUERY PLAN " + listTagsSQL)
 	if err != nil {
 		t.Fatalf("explain: %v", err)
 	}
@@ -165,5 +162,28 @@ func TestListTagsUsesIndex(t *testing.T) {
 	}
 	if !sawIndex {
 		t.Error("ListTags plan does not use idx_media_tags_tag")
+	}
+}
+
+// TestAlbumItemsMediaIndex guards idx_album_items_media: the media(id) ON DELETE
+// CASCADE looks up album_items by media_id, which the (album_id, media_id)
+// PRIMARY KEY can't serve, so without the index every pruned media row scans
+// the whole table.
+func TestAlbumItemsMediaIndex(t *testing.T) {
+	d, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer d.sql.Close()
+
+	var id, parent, notused int
+	var detail string
+	err = d.sql.QueryRow("EXPLAIN QUERY PLAN SELECT 1 FROM album_items WHERE media_id=?", 1).
+		Scan(&id, &parent, &notused, &detail)
+	if err != nil {
+		t.Fatalf("explain: %v", err)
+	}
+	if !strings.Contains(detail, "idx_album_items_media") {
+		t.Errorf("album_items media_id lookup does not use idx_album_items_media: %q", detail)
 	}
 }
