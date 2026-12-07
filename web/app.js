@@ -390,29 +390,44 @@ function wireTags(panel, m) {
     const dl = panel.querySelector("#taglist");
     if (dl) dl.innerHTML = tags.map((t) => `<option value="${esc(t.name)}">`).join("");
   });
-  const bindChip = (chip) => {
-    chip.querySelector(".t").onclick = () => filterByTag(chip.dataset.tag);
-    chip.querySelector(".x").onclick = async (e) => {
-      e.stopPropagation();
-      const res = await fetch(`/api/media/${m.id}/tags?name=${encodeURIComponent(chip.dataset.tag)}`, { method: "DELETE" });
-      if (!res.ok) { toast("Couldn't remove tag"); return; }
-      chip.remove();
-    };
+  const render = (tags) => {
+    chips.innerHTML = (tags || []).map(tagChip).join("");
+    chips.querySelectorAll(".tagchip").forEach(bindChip);
   };
+  // Serialize mutations and their rendering: a fast second edit must never let
+  // a delayed earlier response overwrite the newer chips.
+  let chain = Promise.resolve();
+  function bindChip(chip) {
+    chip.querySelector(".t").onclick = () => filterByTag(chip.dataset.tag);
+    chip.querySelector(".x").onclick = (e) => {
+      e.stopPropagation();
+      const name = chip.dataset.tag;
+      chain = chain.then(async () => {
+        const res = await fetch(`/api/media/${m.id}/tags?name=${encodeURIComponent(name)}`, { method: "DELETE" });
+        if (!res.ok) { toast("Couldn't remove tag"); return; }
+        chip.remove();
+      });
+    };
+  }
   chips.querySelectorAll(".tagchip").forEach(bindChip);
-  input.addEventListener("keydown", async (e) => {
+  input.addEventListener("keydown", (e) => {
     if (e.key !== "Enter") return;
     const name = input.value.trim();
     if (!name) return;
     input.value = "";
-    const res = await fetch(`/api/media/${m.id}/tags`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tags: [name] }),
+    chain = chain.then(async () => {
+      const res = await fetch(`/api/media/${m.id}/tags`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tags: [name] }),
+      });
+      if (!res.ok) {
+        toast("Couldn't add tag");
+        if (input.value === "") input.value = name; // restore only if the user hasn't typed more
+        return;
+      }
+      const data = await res.json();
+      render(data.tags);
     });
-    if (!res.ok) { toast("Couldn't add tag"); input.value = name; return; }
-    const data = await res.json();
-    chips.innerHTML = (data.tags || []).map(tagChip).join("");
-    chips.querySelectorAll(".tagchip").forEach(bindChip);
   });
 }
 
