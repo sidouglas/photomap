@@ -1,0 +1,12 @@
+{
+  "name": "photomap-e2e",
+  "private": true,
+  "description": "Headless browser end-to-end tests for the PhotoMap viewer",
+  "scripts": {
+    "test": "playwright test",
+    "install-browser": "playwright install --with-deps chromium"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0"
+  }
+}
