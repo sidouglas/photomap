@@ -6,6 +6,7 @@ import (
 	"embed"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"runtime/debug"
@@ -51,8 +52,14 @@ func main() {
 	sc := scan.New(db, cfg.LibraryPath)
 	srv := server.New(db, sc, cfg.CachePath, ffmpeg, webFS)
 
-	log.Printf("photomap: library=%s cache=%s listening on %s", cfg.LibraryPath, cfg.CachePath, cfg.Addr)
-	if err := http.ListenAndServe(cfg.Addr, srv.Handler()); err != nil {
+	// Listen before logging so the real address is reported — with -addr :0
+	// (used by the e2e tests) that's the only way to learn the chosen port.
+	ln, err := net.Listen("tcp", cfg.Addr)
+	if err != nil {
+		log.Fatalf("listen: %v", err)
+	}
+	log.Printf("photomap: library=%s cache=%s listening on %s", cfg.LibraryPath, cfg.CachePath, ln.Addr())
+	if err := http.Serve(ln, srv.Handler()); err != nil {
 		log.Fatal(err)
 	}
 }
