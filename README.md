@@ -125,6 +125,7 @@ The e2e suite ([e2e/](e2e/)) builds the binary, and each test boots its own copy
 on an ephemeral port against a temp copy of `e2e/library` and a throwaway cache —
 never your real library or `./data`. It drives the UI in headless Chromium and
 injects network failures to check every mutation reports errors and recovers.
+See [e2e/README.md](e2e/README.md) for running single tests, debugging, and traces.
 
 ## Deploy to a Synology NAS (no Docker)
 
