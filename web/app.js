@@ -200,10 +200,16 @@ $("#kindFilter").addEventListener("change", resetTimeline);
 $("#geoFilter").addEventListener("change", resetTimeline);
 
 // ---- albums ----
+// Bumped by each album-view render; a render whose fetch is overtaken by a
+// newer one (list vs. a single album) drops its stale result.
+let albumsGen = 0;
+
 async function renderAlbumList() {
+  const gen = ++albumsGen;
   state.album = null;
   const el = views.albums;
   const albums = await api("/api/albums");
+  if (gen !== albumsGen) return;
   el.innerHTML = `
     <div class="albHeader">
       <h2>Albums</h2>
@@ -239,7 +245,12 @@ async function renderAlbumList() {
 }
 
 async function openAlbum(id) {
+  const gen = ++albumsGen;
+  // Mark the album open before the fetch so a concurrent refresh (pollScan at
+  // boot) doesn't swap in the album list on a cold #/album/<id> link.
+  state.album = { id };
   const album = await api(`/api/albums/${id}`);
+  if (gen !== albumsGen) return;
   state.album = album;
   const el = views.albums;
   el.innerHTML = `
@@ -262,6 +273,7 @@ async function openAlbum(id) {
   };
   const container = el.querySelector("#albumItems");
   const items = await api(`/api/media?album=${album.id}&limit=1000`);
+  if (gen !== albumsGen) return;
   albumItems = items;
   if (!items.length) {
     container.innerHTML = `<div class="empty" style="margin-top:6vh">Empty. Open a photo and use “Add to album”.</div>`;
@@ -291,6 +303,9 @@ $("#lbNext").addEventListener("click", (e) => { e.stopPropagation(); lbNav(1); }
 lb.addEventListener("click", (e) => { if (e.target === lb) closeLightbox(); });
 document.addEventListener("keydown", (e) => {
   if (!lb.classList.contains("open")) return;
+  // The geo picker owns the keyboard while open (Leaflet pans on arrows via
+  // its own document listener, so these keys must still reach the document).
+  if (document.querySelector(".geopicker")) return;
   // Don't hijack typing — let arrows move the caret and Escape stay in the field.
   const t = e.target;
   if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
@@ -421,7 +436,9 @@ function wireTags(panel, m) {
         try {
           const res = await fetch(`/api/media/${m.id}/tags?name=${encodeURIComponent(name)}`, { method: "DELETE" });
           if (!res.ok) throw new Error("remove failed");
-          chip.remove();
+          // Look the chip up by name: an add that finished while this was
+          // queued re-renders the chips, leaving `chip` detached.
+          chips.querySelectorAll(".tagchip").forEach((c) => { if (c.dataset.tag === name) c.remove(); });
         } catch {
           // Swallow so a failed request (incl. a rejected fetch) doesn't leave
           // the queue rejected and silently drop later edits.
@@ -544,13 +561,11 @@ function openGeoPicker(m) {
   ov.addEventListener("click", () => closeGeoPicker(ov));
   document.body.appendChild(ov);
 
-  // Keep nav keys from reaching the viewer: Escape closes the picker; arrows
-  // pan the focused map (Leaflet handles them first, lower in the tree) but
-  // must not fall through to lightbox navigation. On the overlay in the bubble
-  // phase so Leaflet still sees the keys.
+  // Escape closes just the picker, not the viewer behind it. Arrows are left
+  // to bubble: Leaflet's keyboard panning listens on the document, and the
+  // lightbox key handler ignores them while a picker is open.
   ov._onKey = (e) => {
     if (e.key === "Escape") { e.stopPropagation(); closeGeoPicker(ov); }
-    else if (e.key.startsWith("Arrow")) e.stopPropagation();
   };
   ov.addEventListener("keydown", ov._onKey);
 

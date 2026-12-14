@@ -114,6 +114,19 @@ Flags (or `PHOTOMAP_LIBRARY` / `PHOTOMAP_CACHE` / `PHOTOMAP_ADDR` / `PHOTOMAP_DB
 | `-addr` | `:8080` | listen address |
 | `-db` | `<cache>/photomap.db` | SQLite file path |
 
+## Tests
+
+```sh
+make test   # Go unit tests
+make e2e    # headless browser tests of the viewer (Playwright; needs Node)
+```
+
+The e2e suite ([e2e/](e2e/)) builds the binary, and each test boots its own copy
+on an ephemeral port against a temp copy of `e2e/library` and a throwaway cache —
+never your real library or `./data`. It drives the UI in headless Chromium and
+injects network failures to check every mutation reports errors and recovers.
+See [e2e/README.md](e2e/README.md) for running single tests, debugging, and traces.
+
 ## Deploy to a Synology NAS (no Docker)
 
 `make bundle` builds a ready-to-copy tarball; [deploy/DEPLOY.md](deploy/DEPLOY.md) walks

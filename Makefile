@@ -4,7 +4,7 @@ DIST     := dist
 LDFLAGS  := -s -w
 GOBUILD  := CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)"
 
-.PHONY: all build run test vet linux-arm64 linux-amd64 bundle clean
+.PHONY: all build run test vet e2elinux-arm64 linux-amd64 bundle clean
 
 ## build for the host (development)
 build:
@@ -18,6 +18,10 @@ test:
 
 vet:
 	go vet ./...
+
+## headless browser tests of the viewer (needs Node; boots its own server)
+e2e:
+	cd e2e && npm ci && npx playwright install chromium && npx playwright test
 
 ## cross-compile for the Synology DS220j (ARM64) — fully static, no glibc
 linux-arm64:
