@@ -200,10 +200,16 @@ $("#kindFilter").addEventListener("change", resetTimeline);
 $("#geoFilter").addEventListener("change", resetTimeline);
 
 // ---- albums ----
+// Bumped by each album-view render; a render whose fetch is overtaken by a
+// newer one (list vs. a single album) drops its stale result.
+let albumsGen = 0;
+
 async function renderAlbumList() {
+  const gen = ++albumsGen;
   state.album = null;
   const el = views.albums;
   const albums = await api("/api/albums");
+  if (gen !== albumsGen) return;
   el.innerHTML = `
     <div class="albHeader">
       <h2>Albums</h2>
@@ -239,7 +245,12 @@ async function renderAlbumList() {
 }
 
 async function openAlbum(id) {
+  const gen = ++albumsGen;
+  // Mark the album open before the fetch so a concurrent refresh (pollScan at
+  // boot) doesn't swap in the album list on a cold #/album/<id> link.
+  state.album = { id };
   const album = await api(`/api/albums/${id}`);
+  if (gen !== albumsGen) return;
   state.album = album;
   const el = views.albums;
   el.innerHTML = `
@@ -262,6 +273,7 @@ async function openAlbum(id) {
   };
   const container = el.querySelector("#albumItems");
   const items = await api(`/api/media?album=${album.id}&limit=1000`);
+  if (gen !== albumsGen) return;
   albumItems = items;
   if (!items.length) {
     container.innerHTML = `<div class="empty" style="margin-top:6vh">Empty. Open a photo and use “Add to album”.</div>`;
