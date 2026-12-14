@@ -421,7 +421,9 @@ function wireTags(panel, m) {
         try {
           const res = await fetch(`/api/media/${m.id}/tags?name=${encodeURIComponent(name)}`, { method: "DELETE" });
           if (!res.ok) throw new Error("remove failed");
-          chip.remove();
+          // Look the chip up by name: an add that finished while this was
+          // queued re-renders the chips, leaving `chip` detached.
+          chips.querySelectorAll(".tagchip").forEach((c) => { if (c.dataset.tag === name) c.remove(); });
         } catch {
           // Swallow so a failed request (incl. a rejected fetch) doesn't leave
           // the queue rejected and silently drop later edits.
