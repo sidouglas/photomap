@@ -58,4 +58,10 @@ func TestSynologyThumb(t *testing.T) {
 	if got := SynologyThumb(src, false); got != "" {
 		t.Errorf("stale thumb: got %q, want empty", got)
 	}
+
+	// Stale preferred M, but Synology has re-rendered B → use B.
+	writeFile(t, filepath.Join(ea, "SYNOPHOTO_THUMB_B.jpg"), future.Add(time.Minute))
+	if got := SynologyThumb(src, false); got != filepath.Join(ea, "SYNOPHOTO_THUMB_B.jpg") {
+		t.Errorf("stale M + fresh B: got %q, want B", got)
+	}
 }

@@ -19,9 +19,9 @@ var (
 
 // SynologyThumb returns the path of an existing Synology thumbnail for
 // srcPath, choosing the closest size for a grid cell (~320px) or, when
-// preview is set, a large view (~1280px). It returns "" when none exists, or
-// when the thumbnail predates the source file (edited since Synology indexed
-// it) — the caller then generates its own.
+// preview is set, a large view (~1280px). Sizes older than the source file
+// (edited since Synology rendered them) are skipped. It returns "" when no
+// fresh candidate exists — the caller then generates its own.
 func SynologyThumb(srcPath string, preview bool) string {
 	src, err := os.Stat(srcPath)
 	if err != nil {
@@ -39,7 +39,7 @@ func SynologyThumb(srcPath string, preview bool) string {
 			continue
 		}
 		if fi.ModTime().Before(src.ModTime()) {
-			return "" // stale: the whole set predates the current file
+			continue // stale; Synology may have refreshed another size already
 		}
 		return cand
 	}
