@@ -232,7 +232,7 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 	}
 	cachePath := filepath.Join(s.cacheDir, "thumbs", strconv.Itoa(maxDim), strconv.FormatInt(it.ID, 10)+".jpg")
 
-	if _, statErr := os.Stat(cachePath); statErr != nil {
+	if !cacheFresh(cachePath, it.Path) {
 		// Acquire the RAM-guard gate, but give up if the client disconnects so
 		// one slow/wedged build can't block every later request forever.
 		select {
@@ -242,7 +242,7 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var gerr error
-		if _, statErr := os.Stat(cachePath); statErr != nil {
+		if !cacheFresh(cachePath, it.Path) {
 			gerr = s.buildThumb(it, cachePath, maxDim)
 		}
 		<-s.thumbGate
@@ -434,6 +434,21 @@ func (s *Server) buildThumb(it media.Item, dst string, maxDim int) error {
 		seek = it.Duration / 2
 	}
 	return thumb.GenerateVideo(s.ffmpeg, it.Path, dst, maxDim, seek)
+}
+
+// cacheFresh reports whether a generated thumbnail exists and is at least as
+// new as its source, so an edited original gets a rebuilt thumbnail. If the
+// source can't be stat'd, an existing cache file is still served.
+func cacheFresh(cachePath, srcPath string) bool {
+	c, err := os.Stat(cachePath)
+	if err != nil {
+		return false
+	}
+	src, err := os.Stat(srcPath)
+	if err != nil {
+		return true
+	}
+	return !c.ModTime().Before(src.ModTime())
 }
 
 // siblingWithExt returns the path of a companion file with the given extension
