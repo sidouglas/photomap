@@ -4,8 +4,8 @@ The DS220j can't practically run Docker (512 MB RAM), so PhotoMap ships as a sin
 static binary you run via DSM's **Task Scheduler**. The binary has **no glibc
 dependency**, so it runs on any DSM 7 ARM64 model as-is, with **no external tools
 required**: photos, video metadata, and GoPro/Android GPS are all handled in pure Go.
-`ffmpeg` is **optional** — it's used only to render thumbnail frames for non-GoPro
-videos. You can skip it entirely and everything else (including the map) still works.
+`ffmpeg` is **optional** — it's used only to render thumbnails for non-GoPro videos and
+for HEIC/HEIF photos that Synology Photos hasn't already thumbnailed. You can skip it entirely and everything else (including the map) still works.
 
 ## 0. Prerequisites
 
@@ -30,12 +30,14 @@ cd /volume1/apps && tar xzf photomap-ds220j.tar.gz && cd photomap-ds220j
 
 You now have: `photomap` (the binary), `run.sh`, `config.env.example`, this guide.
 
-## 2. (Optional) Get ffmpeg onto the NAS — only for non-GoPro video thumbnails
+## 2. (Optional) Get ffmpeg onto the NAS — only for video and HEIC thumbnails
 
 **You can skip this whole step.** Without ffmpeg, photos and videos still index, the
 map still works (GoPro + Android GPS are read in pure Go), and GoPro videos even get a
 thumbnail from their `.THM` sidecar. ffmpeg only adds poster-frame thumbnails for other
-videos. If you want those: PhotoMap looks for `ffmpeg` **next to the binary first**, then
+videos, and thumbnails for HEIC/HEIF photos with no Synology `@eaDir` thumbnail (iPhone
+HEICs are tiled, which needs **ffmpeg 7.1 or newer**; older builds leave them on the
+fallback glyph). If you want those: PhotoMap looks for `ffmpeg` **next to the binary first**, then
 on `PATH`. Check what the box is:
 
 ```sh
@@ -69,8 +71,8 @@ is **2.28 or newer**, a glibc build works (e.g. BtbN's `linuxarm64`); if older, 
 ```
 
 > If you skip this step, PhotoMap still runs fully — photos and videos index, GPS and the
-> map work, GoPro videos get a `.THM` thumbnail. Only non-GoPro videos miss a thumbnail
-> (they show a play glyph). The startup log will say `ffmpeg MISSING` — that's expected.
+> map work, GoPro videos get a `.THM` thumbnail. Only non-GoPro videos and HEIC photos
+> without a Synology thumbnail miss one (they show a glyph). The startup log will say `ffmpeg MISSING` — that's expected.
 
 ## 3. Configure
 

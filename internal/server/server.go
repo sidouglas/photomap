@@ -216,7 +216,7 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 		maxDim, grid = 1280, false
 	}
 	// Prefer the thumbnail Synology Photos already rendered: no decode, and it
-	// covers videos and HEIC that we can't (cheaply) thumbnail ourselves.
+	// covers videos and HEIC without needing ffmpeg.
 	if syno := thumb.SynologyThumb(it.Path, !grid); syno != "" {
 		if grid && it.ThumbStatus != "ready" {
 			_ = s.db.MarkThumb(it.ID, "ready")
@@ -417,11 +417,14 @@ func pathInt(r *http.Request, name string) int64 {
 	return n
 }
 
-// buildThumb writes a thumbnail for it into dst. Photos decode in pure Go;
-// videos prefer a GoPro .THM sidecar (a JPEG — cheap) and otherwise grab a
-// poster frame with ffmpeg.
+// buildThumb writes a thumbnail for it into dst. Photos decode in pure Go,
+// except HEIC/HEIF (HEVC-coded) which go through ffmpeg; videos prefer a GoPro
+// .THM sidecar (a JPEG — cheap) and otherwise grab a poster frame with ffmpeg.
 func (s *Server) buildThumb(it media.Item, dst string, maxDim int) error {
 	if it.Kind == media.KindPhoto {
+		if thumb.IsHEIF(it.Path) {
+			return thumb.GenerateHEIF(s.ffmpeg, it.Path, dst, maxDim, maxDim <= 320)
+		}
 		return thumb.Generate(it.Path, dst, maxDim)
 	}
 	if thm := siblingWithExt(it.Path, ".thm"); thm != "" {

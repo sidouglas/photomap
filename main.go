@@ -43,10 +43,10 @@ func main() {
 		log.Fatalf("web fs: %v", err)
 	}
 
-	// ffmpeg is now OPTIONAL — used only for non-GoPro video thumbnail frames.
+	// ffmpeg is OPTIONAL — used only for non-GoPro video and HEIC thumbnails.
 	// All metadata and GoPro GPS come from the pure-Go MP4 reader.
 	ffmpeg := ffbin.Resolve(cfg.FFmpeg, "ffmpeg")
-	log.Printf("photomap: ffmpeg=%s (%s; optional, video thumbnails only)",
+	log.Printf("photomap: ffmpeg=%s (%s; optional; video + HEIC thumbnails)",
 		ffmpeg, okText(ffbin.Available(ffmpeg)))
 
 	sc := scan.New(db, cfg.LibraryPath)

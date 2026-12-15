@@ -52,7 +52,8 @@ so your footage lands on the map alongside your photos. All in pure Go, no exter
 - **Read-only** on your library; geotags are DB-only.
 - **Pure-Go throughout, ffmpeg optional.** Photo EXIF, photo thumbnails, **video metadata**
   (MP4 container parse) and **GoPro/phone GPS** are all pure Go — no external tools. `ffmpeg`
-  is used **only** to make thumbnail frames for non-GoPro videos; without it, everything
+  is used **only** to make thumbnails for non-GoPro videos and for HEIC/HEIF photos (ffmpeg 7.1+
+  for iPhone tile grids) that Synology hasn't already thumbnailed; without it, everything
   else (including GPS and the map) still works.
 - **Reuses Synology's thumbnails.** If Synology Photos has already rendered
   `@eaDir/<file>/SYNOPHOTO_THUMB_*.jpg`, that's served directly — no decode on the NAS, and
