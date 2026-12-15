@@ -54,6 +54,9 @@ so your footage lands on the map alongside your photos. All in pure Go, no exter
   (MP4 container parse) and **GoPro/phone GPS** are all pure Go — no external tools. `ffmpeg`
   is used **only** to make thumbnail frames for non-GoPro videos; without it, everything
   else (including GPS and the map) still works.
+- **Reuses Synology's thumbnails.** If Synology Photos has already rendered
+  `@eaDir/<file>/SYNOPHOTO_THUMB_*.jpg`, that's served directly — no decode on the NAS, and
+  videos/HEIC get thumbnails without ffmpeg. Missing or stale ones fall back to our own.
 - **Manual scan**, **LAN only** — no background watcher, light on the box.
 
 ## What you get
