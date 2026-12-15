@@ -210,15 +210,25 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	// Don't keep retrying a file whose grid thumbnail already failed to build.
-	if it.ThumbStatus == "failed" {
-		http.Error(w, "thumbnail unavailable", http.StatusNotFound)
-		return
-	}
 	maxDim := 320
 	grid := true
 	if r.URL.Query().Get("size") == "preview" {
 		maxDim, grid = 1280, false
+	}
+	// Prefer the thumbnail Synology Photos already rendered: no decode, and it
+	// covers videos and HEIC that we can't (cheaply) thumbnail ourselves.
+	if syno := thumb.SynologyThumb(it.Path, !grid); syno != "" {
+		if grid && it.ThumbStatus != "ready" {
+			_ = s.db.MarkThumb(it.ID, "ready")
+		}
+		w.Header().Set("Cache-Control", "public, max-age=604800")
+		http.ServeFile(w, r, syno)
+		return
+	}
+	// Don't keep retrying a file whose grid thumbnail already failed to build.
+	if it.ThumbStatus == "failed" {
+		http.Error(w, "thumbnail unavailable", http.StatusNotFound)
+		return
 	}
 	cachePath := filepath.Join(s.cacheDir, "thumbs", strconv.Itoa(maxDim), strconv.FormatInt(it.ID, 10)+".jpg")
 
