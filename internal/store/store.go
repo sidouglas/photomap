@@ -5,6 +5,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -81,6 +82,11 @@ CREATE TABLE IF NOT EXISTS scan_runs (
   added       INTEGER NOT NULL DEFAULT 0,
   updated     INTEGER NOT NULL DEFAULT 0,
   errors      INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
 );
 `
 
@@ -579,6 +585,39 @@ func (d *DB) SetLocation(id int64, lat, lon *float64, source media.GeoSource) er
 func (d *DB) MarkThumb(id int64, status string) error {
 	_, err := d.sql.Exec(`UPDATE media SET thumb_status=? WHERE id=?`, status, id)
 	return err
+}
+
+// RetryFailedThumbsOnChange stores value under key and, if it differs from
+// the value recorded by the previous run, resets every failed thumbnail to
+// pending. Used with the ffmpeg version: installing or upgrading ffmpeg makes
+// builds that failed for lack of it (videos, HEIC grids) worth another try.
+// It returns how many items were reset.
+func (d *DB) RetryFailedThumbsOnChange(key, value string) (int64, error) {
+	tx, err := d.sql.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var prev string
+	err = tx.QueryRow(`SELECT value FROM settings WHERE key=?`, key).Scan(&prev)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	if err == nil && prev == value {
+		return 0, nil
+	}
+	// First run with this key counts as a change: a DB from before the key
+	// existed may hold failures recorded without (or with an older) ffmpeg.
+	res, err := tx.Exec(`UPDATE media SET thumb_status='pending' WHERE thumb_status='failed'`)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	if _, err := tx.Exec(`INSERT INTO settings(key, value) VALUES(?, ?)
+ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value); err != nil {
+		return 0, err
+	}
+	return n, tx.Commit()
 }
 
 // --- scan run bookkeeping ---

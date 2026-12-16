@@ -43,11 +43,18 @@ func main() {
 		log.Fatalf("web fs: %v", err)
 	}
 
-	// ffmpeg is now OPTIONAL — used only for non-GoPro video thumbnail frames.
+	// ffmpeg is OPTIONAL — used only for non-GoPro video and HEIC thumbnails.
 	// All metadata and GoPro GPS come from the pure-Go MP4 reader.
 	ffmpeg := ffbin.Resolve(cfg.FFmpeg, "ffmpeg")
-	log.Printf("photomap: ffmpeg=%s (%s; optional, video thumbnails only)",
-		ffmpeg, okText(ffbin.Available(ffmpeg)))
+	ffVersion := ffbin.Version(ffmpeg)
+	log.Printf("photomap: ffmpeg=%s (%s; optional; video + HEIC thumbnails)",
+		ffmpeg, okText(ffVersion != ""))
+	// Thumbnails that failed under a different (or no) ffmpeg get another try.
+	if n, err := db.RetryFailedThumbsOnChange("ffmpeg_version", ffVersion); err != nil {
+		log.Printf("photomap: reset failed thumbnails: %v", err)
+	} else if n > 0 {
+		log.Printf("photomap: ffmpeg changed; retrying %d failed thumbnails", n)
+	}
 
 	sc := scan.New(db, cfg.LibraryPath)
 	srv := server.New(db, sc, cfg.CachePath, ffmpeg, webFS)
