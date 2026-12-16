@@ -36,11 +36,12 @@ func Resolve(override, name string) string {
 }
 
 // Version returns the first line of `<tool> -version` (e.g. "ffmpeg version
-// 7.1 ..."), or "" if the tool doesn't run.
+// 7.1 ..."), or "" if the tool doesn't run. Both streams are read: builds
+// differ in whether the banner goes to stdout or stderr.
 func Version(path string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, path, "-version").Output()
+	out, err := exec.CommandContext(ctx, path, "-version").CombinedOutput()
 	if err != nil {
 		return ""
 	}

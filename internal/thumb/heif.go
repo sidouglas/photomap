@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -90,17 +91,19 @@ func readBoxHeader(r io.Reader) (typ string, size, hdr int64, err error) {
 	if _, err = io.ReadFull(r, b[:]); err != nil {
 		return
 	}
-	size, typ, hdr = int64(binary.BigEndian.Uint32(b[:4])), string(b[4:8]), 8
-	if size == 1 {
+	usize, typ, hdr := uint64(binary.BigEndian.Uint32(b[:4])), string(b[4:8]), int64(8)
+	if usize == 1 {
 		if _, err = io.ReadFull(r, b[:]); err != nil {
 			return
 		}
-		size, hdr = int64(binary.BigEndian.Uint64(b[:])), 16
+		usize, hdr = binary.BigEndian.Uint64(b[:]), 16
 	}
-	if size != 0 && size < hdr {
-		err = fmt.Errorf("heif: bad %q box size %d", typ, size)
+	// Validate while unsigned: a 64-bit size with the high bit set must not
+	// become a negative int64 that later reaches make() or Seek().
+	if usize != 0 && (usize < uint64(hdr) || usize > math.MaxInt64) {
+		return typ, 0, hdr, fmt.Errorf("heif: bad %q box size %d", typ, usize)
 	}
-	return
+	return typ, int64(usize), hdr, nil
 }
 
 // box is one child box inside an in-memory buffer.

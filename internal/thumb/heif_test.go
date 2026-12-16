@@ -98,6 +98,9 @@ func TestReadHEIFRejectsJunk(t *testing.T) {
 		"bad size":  {0, 0, 0, 4, 'm', 'e', 't', 'a'},
 		"truncated": iPhoneLike()[:40],
 		"no pitm":   mkBox("meta", fullHdr(0), mkBox("iinf", fullHdr(0), u16(0))),
+		// 64-bit sizes with the high bit set must not wrap negative.
+		"huge meta": append(append(u32(1), "meta"...), binary.BigEndian.AppendUint64(nil, 1<<63|16)...),
+		"huge skip": append(append(u32(1), "free"...), binary.BigEndian.AppendUint64(nil, 1<<63|16)...),
 	} {
 		if _, err := readHEIF(bytes.NewReader(b)); err == nil {
 			t.Errorf("%s: expected error", name)
