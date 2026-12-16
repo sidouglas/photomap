@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -34,9 +35,15 @@ func Resolve(override, name string) string {
 	return name
 }
 
-// Available reports whether the tool runs (used for a startup log line).
-func Available(path string) bool {
+// Version returns the first line of `<tool> -version` (e.g. "ffmpeg version
+// 7.1 ..."), or "" if the tool doesn't run.
+func Version(path string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return exec.CommandContext(ctx, path, "-version").Run() == nil
+	out, err := exec.CommandContext(ctx, path, "-version").Output()
+	if err != nil {
+		return ""
+	}
+	line, _, _ := strings.Cut(string(out), "\n")
+	return strings.TrimSpace(line)
 }

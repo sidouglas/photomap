@@ -5,6 +5,9 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
+
+	"photomap/internal/media"
 )
 
 func TestFoldTag(t *testing.T) {
@@ -186,4 +189,49 @@ func TestAlbumItemsMediaIndex(t *testing.T) {
 	if !strings.Contains(detail, "idx_album_items_media") {
 		t.Errorf("album_items media_id lookup does not use idx_album_items_media: %q", detail)
 	}
+}
+
+// TestRetryFailedThumbsOnChange: a failed thumbnail stays failed while the
+// recorded value (the ffmpeg version) is unchanged, and goes back to pending
+// when it changes — e.g. ffmpeg installed or upgraded since the failure.
+func TestRetryFailedThumbsOnChange(t *testing.T) {
+	d, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer d.sql.Close()
+
+	if err := d.Upsert(media.Item{Path: "/lib/IMG_0001.HEIC", Kind: media.KindPhoto, TakenAt: time.Now()}, 1); err != nil {
+		t.Fatal(err)
+	}
+	status := func() string {
+		t.Helper()
+		var s string
+		if err := d.sql.QueryRow(`SELECT thumb_status FROM media`).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	step := func(value string, wantReset int64, wantStatus string) {
+		t.Helper()
+		n, err := d.RetryFailedThumbsOnChange("ffmpeg", value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n != wantReset || status() != wantStatus {
+			t.Errorf("value %q: reset %d status %q, want %d %q", value, n, status(), wantReset, wantStatus)
+		}
+	}
+
+	// No ffmpeg on first run; the build then fails.
+	step("", 0, "pending")
+	if err := d.MarkThumb(1, "failed"); err != nil {
+		t.Fatal(err)
+	}
+	step("", 0, "failed")                    // same ffmpeg (still none): keep the failure
+	step("ffmpeg version 7.1", 1, "pending") // ffmpeg installed: retry
+	if err := d.MarkThumb(1, "failed"); err != nil {
+		t.Fatal(err)
+	}
+	step("ffmpeg version 7.1", 0, "failed")
 }
