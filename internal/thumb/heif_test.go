@@ -44,6 +44,7 @@ func iPhoneLike() []byte {
 		),
 		mkBox("iref", fullHdr(0),
 			mkBox("dimg", u16(49), u16(1), u16(1)),
+			mkBox("dimg", u16(63), u16(1), u16(1)),
 			mkBox("thmb", u16(50), u16(1), u16(49)),
 			mkBox("cdsc", u16(51), u16(1), u16(49)),
 			mkBox("thmb", u16(1), u16(1), u16(63)), // thumbnail of something else
@@ -64,21 +65,28 @@ func TestReadHEIFIPhoneLayout(t *testing.T) {
 	}
 }
 
-func TestReadHEIFGridIndexFollowsItemOrder(t *testing.T) {
-	// Primary is the second grid item, so ffmpeg's stream group index is 1.
+func TestReadHEIFGridIndexFollowsDimgOrder(t *testing.T) {
+	// ffmpeg numbers stream groups in 'dimg' reference order, not item-info
+	// order. Here iinf lists the primary grid (4) first, but the gain-map grid
+	// (9) is referenced first — and an iovl derivation between them also gets
+	// a group — so the primary is group 2. Uses 32-bit (v1/v3) IDs.
+	ref := func(from uint32) []byte { return mkBox("dimg", u32(from), u16(1), u32(1)) }
 	meta := mkBox("meta", fullHdr(0),
-		mkBox("pitm", fullHdr(1), u32(9)),
-		mkBox("iinf", fullHdr(1), u32(2),
+		mkBox("pitm", fullHdr(1), u32(4)),
+		mkBox("iref", fullHdr(1), ref(9), ref(9), ref(7), ref(5), ref(4)), // iref before iinf
+		mkBox("iinf", fullHdr(1), u32(5),
+			mkBox("infe", fullHdr(3), u32(1), u16(0), []byte("hvc1"), []byte{0}),
 			mkBox("infe", fullHdr(3), u32(4), u16(0), []byte("grid"), []byte{0}),
+			mkBox("infe", fullHdr(3), u32(5), u16(0), []byte("iden"), []byte{0}),
+			mkBox("infe", fullHdr(3), u32(7), u16(0), []byte("iovl"), []byte{0}),
 			mkBox("infe", fullHdr(3), u32(9), u16(0), []byte("grid"), []byte{0}),
 		),
-		mkBox("iref", fullHdr(1), mkBox("thmb", u32(0), u16(0))),
 	)
 	info, err := readHEIF(bytes.NewReader(append(mkBox("ftyp", []byte("heic")), meta...)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.primaryID != 9 || info.primaryType != "grid" || info.gridIndex != 1 || info.thumbID != 0 {
+	if info.primaryID != 4 || info.primaryType != "grid" || info.gridIndex != 2 || info.thumbID != 0 {
 		t.Errorf("got %+v", info)
 	}
 }

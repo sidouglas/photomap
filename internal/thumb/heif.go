@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -23,9 +24,11 @@ import (
 //   - For a grid primary we address the tile-grid stream group explicitly, so
 //     an ffmpeg too old to assemble grids fails cleanly instead of silently
 //     emitting one tile as "the photo". Groups are selected by index
-//     ([0:g:N]): ffmpeg creates one per grid item in item-info order, and
-//     selecting by group id (g:i:ID) binds to the first tile instead (ffmpeg
-//     9.0). iPhones carry a second grid — the HDR gain map — so N matters.
+//     ([0:g:N]) because selecting by group id (g:i:ID) binds to the first
+//     tile instead (ffmpeg 9.0). ffmpeg creates one group per derived image
+//     (grid or iovl) in the order their 'dimg' references appear in 'iref',
+//     so N is the primary's position in that order. iPhones carry a second
+//     grid — the HDR gain map — so N matters.
 //
 // ffmpeg applies the irot/imir rotation itself, so output is upright.
 
@@ -43,7 +46,7 @@ type heifInfo struct {
 	primaryID   uint32
 	primaryType string // "hvc1" (single coded image) or "grid" (tiled)
 	thumbID     uint32 // hvc1 thumbnail of the primary item, 0 if none
-	gridIndex   int    // primary's position among grid items (ffmpeg stream group index)
+	gridIndex   int    // primary's position among derived images (ffmpeg stream group index)
 }
 
 // maxMetaBox bounds how much of the 'meta' box we read; real ones are a few KB.
@@ -177,7 +180,7 @@ func parseMeta(body []byte) (heifInfo, error) {
 	var (
 		info    heifInfo
 		types   = map[uint32]string{}
-		grids   []uint32                // grid item IDs in item-info order
+		dimgs   []uint32                // 'dimg' from-items, in iref order, deduplicated
 		thumbOf = map[uint32][]uint32{} // to-item → thumbnail from-items
 	)
 
@@ -221,9 +224,6 @@ func parseMeta(body []byte) (heifInfo, error) {
 				typ := string(ec.take(4))
 				if ec.err == nil {
 					types[id] = typ
-					if typ == "grid" {
-						grids = append(grids, id)
-					}
 				}
 			}
 		case "iref":
@@ -236,11 +236,14 @@ func parseMeta(body []byte) (heifInfo, error) {
 				return heifInfo{}, err
 			}
 			for _, ref := range refs {
+				c := cursor{b: ref.body}
+				from := c.id(v != 0)
+				if ref.typ == "dimg" && c.err == nil && !slices.Contains(dimgs, from) {
+					dimgs = append(dimgs, from)
+				}
 				if ref.typ != "thmb" {
 					continue
 				}
-				c := cursor{b: ref.body}
-				from := c.id(v != 0)
 				n := c.u16()
 				for i := 0; i < int(n) && c.err == nil; i++ {
 					to := c.id(v != 0)
@@ -255,10 +258,16 @@ func parseMeta(body []byte) (heifInfo, error) {
 		return heifInfo{}, errors.New("heif: no primary item")
 	}
 	info.primaryType = types[info.primaryID]
-	for i, g := range grids {
-		if g == info.primaryID {
-			info.gridIndex = i
+	// Types are known only now (iinf may follow iref), so filter here.
+	groups := 0
+	for _, id := range dimgs {
+		if t := types[id]; t != "grid" && t != "iovl" {
+			continue
 		}
+		if id == info.primaryID {
+			info.gridIndex = groups
+		}
+		groups++
 	}
 	for _, t := range thumbOf[info.primaryID] {
 		if types[t] == "hvc1" {
