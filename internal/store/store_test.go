@@ -235,3 +235,58 @@ func TestRetryFailedThumbsOnChange(t *testing.T) {
 	}
 	step("ffmpeg version 7.1", 0, "failed")
 }
+
+// TestMonths: buckets by wall-clock month, newest first, honouring filters,
+// and the cumulative counts line up with List offsets.
+func TestMonths(t *testing.T) {
+	d, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer d.sql.Close()
+	day := func(y int, m time.Month, dd, h int) time.Time { return time.Date(y, m, dd, h, 0, 0, 0, time.UTC) }
+	lat, lon := 1.0, 2.0
+	for i, it := range []media.Item{
+		{TakenAt: day(2024, 7, 31, 23), Kind: media.KindPhoto, Lat: &lat, Lon: &lon},
+		{TakenAt: day(2024, 7, 1, 0), Kind: media.KindVideo},
+		{TakenAt: day(2024, 8, 1, 0), Kind: media.KindPhoto},
+		{TakenAt: day(2021, 1, 15, 12), Kind: media.KindPhoto, Lat: &lat, Lon: &lon},
+	} {
+		it.Path = filepath.Join("/lib", string(rune('a'+i))+".jpg")
+		if err := d.Upsert(it, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := d.Months(ListFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []MonthCount{{"2024-08", 1}, {"2024-07", 2}, {"2021-01", 1}}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	offset := 0
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("month %d: got %v, want %v", i, got[i], want[i])
+		}
+		// The item at this month's starting offset must belong to the month.
+		items, err := d.List(ListFilter{Limit: 1, Offset: offset})
+		if err != nil || len(items) != 1 || items[0].TakenAt.UTC().Format("2006-01") != want[i].Month {
+			t.Errorf("offset %d: List gave %v (err %v), want an item in %s", offset, items, err, want[i].Month)
+		}
+		offset += want[i].Count
+	}
+
+	geo, err := d.Months(ListFilter{HasGeo: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(geo) != 2 || geo[0] != (MonthCount{"2024-07", 1}) || geo[1] != (MonthCount{"2021-01", 1}) {
+		t.Errorf("geo filter: got %v", geo)
+	}
+	vids, _ := d.Months(ListFilter{Kind: media.KindVideo})
+	if len(vids) != 1 || vids[0] != (MonthCount{"2024-07", 1}) {
+		t.Errorf("kind filter: got %v", vids)
+	}
+}

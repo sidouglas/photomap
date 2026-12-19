@@ -106,7 +106,42 @@
                  font-size:11px; padding:2px 6px; border-radius:5px; }
   .cell .badge.geo { left:6px; }
   .cell .badge.dur { right:6px; }
-  #sentinel { height:1px; }
+  #sentinel, #topSentinel { height:1px; }
+  /* we keep the view steady ourselves when pages load above it */
+  #timeline { overflow-anchor:none; }
+  /* timeline date scrubber */
+  body.has-scrubber main#timeline { padding-right:64px; }
+  #scrubber { position:fixed; right:0; bottom:0; width:56px; z-index:300; cursor:row-resize;
+              touch-action:none; user-select:none; outline:none; }
+  #scrubber:focus-visible { box-shadow:inset 2px 0 0 var(--accent); }
+  #scrubber .sc-years { position:absolute; inset:0; pointer-events:none; }
+  #scrubber .sc-year { position:absolute; right:10px; transform:translateY(-50%);
+                       font-size:11px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  #scrubber .sc-month { font-size:10px; opacity:.75; }
+  #scrubber .sc-dot { position:absolute; right:22px; width:4px; height:4px; margin-top:-2px;
+                      border-radius:50%; background:var(--muted); opacity:.6; }
+  #scrubber .sc-thumb { position:absolute; left:4px; width:12px; height:4px; margin-top:-2px;
+                        border-radius:2px; background:var(--accent); pointer-events:none; }
+  #scrubber .sc-hover { position:absolute; right:6px; width:40px; height:1px; background:var(--fg);
+                        opacity:0; pointer-events:none; }
+  #scrubber .sc-hover.show { opacity:.5; }
+  #scrubber .sc-bubble { position:absolute; right:52px; transform:translateY(-50%); white-space:nowrap;
+                         background:var(--panel); color:var(--fg); border:1px solid var(--line);
+                         border-radius:16px; padding:5px 12px; font-size:13px; font-weight:600;
+                         box-shadow:0 4px 14px rgba(0,0,0,.3); pointer-events:none;
+                         opacity:0; transition:opacity .15s; }
+  #scrubber .sc-bubble.show { opacity:1; }
+  #scrubber.dragging .sc-thumb { width:16px; height:6px; margin-top:-3px; }
+  @media (max-width:600px) {
+    body.has-scrubber main#timeline { padding-right:44px; }
+    #scrubber { width:40px; }
+    #scrubber .sc-year { right:4px; font-size:10px; }
+    #scrubber .sc-month { font-size:10px; opacity:.75; }
+  #scrubber .sc-dot { right:14px; }
+    #scrubber .sc-hover { width:30px; right:4px; }
+    #scrubber .sc-thumb { left:2px; width:8px; }
+    #scrubber .sc-bubble { right:38px; }
+  }
   .empty { color:var(--muted); text-align:center; margin-top:18vh; }
   .lb .notice { color:#fff; text-align:center; font-size:15px; line-height:1.8; }
   .lb .notice a { color:var(--accent); }
@@ -168,6 +203,13 @@
 </div>
 
 <main id="timeline"></main>
+<div id="scrubber" class="hidden" role="slider" tabindex="0" aria-label="Jump to month"
+     aria-orientation="vertical" aria-valuemin="0">
+  <div class="sc-years"></div>
+  <div class="sc-hover"></div>
+  <div class="sc-thumb"></div>
+  <div class="sc-bubble"></div>
+</div>
 <div id="map" class="hidden"></div>
 <div id="albums" class="hidden"></div>
 

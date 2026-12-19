@@ -33,6 +33,7 @@ function activateView(v) {
   for (const k of Object.keys(views)) views[k].classList.toggle("hidden", k !== v);
   $("#toolbar").classList.toggle("hidden", v !== "timeline");
   if (v === "map") initMap();
+  renderScrubber();
 }
 
 function route() {
@@ -113,15 +114,18 @@ function cell(it, ctx) {
   return c;
 }
 
-// append date-grouped items into a container, continuing from a running group
-function appendGrouped(container, items, groupRef, ctx) {
+// append date-grouped items into a container, continuing from a running group.
+// base, when given, is the list offset of items[0]: each cell is tagged with
+// its index (data-idx) so the timeline scrubber can tell where the view is.
+function appendGrouped(container, items, groupRef, ctx, base) {
   const sentinel = container.querySelector("#sentinel");
-  for (const it of items) {
+  items.forEach((it, i) => {
     const k = dayLabel(it.taken_at);
     if (k !== groupRef.key) {
       groupRef.key = k;
       const group = document.createElement("div");
       group.className = "daygroup";
+      group.dataset.key = k;
       group.innerHTML = `<h2>${k}</h2>`;
       groupRef.grid = document.createElement("div");
       groupRef.grid.className = "grid";
@@ -129,13 +133,18 @@ function appendGrouped(container, items, groupRef, ctx) {
       if (sentinel) container.insertBefore(group, sentinel);
       else container.appendChild(group);
     }
-    groupRef.grid.appendChild(cell(it, ctx));
-  }
+    const c = cell(it, ctx);
+    if (base != null) c.dataset.idx = base + i;
+    groupRef.grid.appendChild(c);
+  });
 }
 
 // ---- timeline (filtered + paginated) ----
+// The timeline renders a window [start, end) of the filtered list. It normally
+// starts at 0 and grows downward; a scrubber jump restarts it at the chosen
+// month, after which it grows in both directions as you scroll.
 const PAGE = 200;
-const tl = { offset: 0, loading: false, done: false, group: { key: null, grid: null } };
+const tl = { start: 0, end: 0, loadingUp: false, loadingDown: false, done: false, group: { key: null, grid: null } };
 let tlGen = 0; // bumped on every reset; in-flight loads from an older gen are discarded
 
 function timelineParams() {
@@ -156,48 +165,364 @@ function filterByTag(name) {
   location.hash = `#/tag/${encodeURIComponent(name)}`;
 }
 
+// Reload the timeline from the top for the current filters (and the
+// scrubber's month histogram with it).
 function resetTimeline() {
+  scrub.pinned = false;
+  loadMonths();
+  startWindow(0);
+}
+
+function startWindow(offset) {
   tlGen++;
-  Object.assign(tl, { offset: 0, loading: false, done: false, group: { key: null, grid: null } });
+  Object.assign(tl, { start: offset, end: offset, loadingUp: false, loadingDown: false, done: false,
+                      group: { key: null, grid: null } });
   timelineItems = [];
-  views.timeline.innerHTML = `<div id="sentinel"></div>`;
-  observeSentinel();
+  views.timeline.innerHTML = `<div id="topSentinel"></div><div id="sentinel"></div>`;
+  observeSentinels();
   loadMore();
 }
 
 async function loadMore() {
-  if (tl.loading || tl.done) return;
+  if (tl.loadingDown || tl.done) return;
   const myGen = tlGen;
-  tl.loading = true;
+  tl.loadingDown = true;
   const p = timelineParams();
-  p.set("limit", PAGE); p.set("offset", tl.offset);
+  p.set("limit", PAGE); p.set("offset", tl.end);
   const items = await api(`/api/media?${p}`);
   if (myGen !== tlGen) return; // a newer reset superseded this load — discard it
   if (items.length < PAGE) tl.done = true;
-  tl.offset += items.length;
-  if (!items.length && tl.offset === 0) {
+  if (!items.length && tl.end === 0) {
     const q = $("#search").value.trim();
     views.timeline.innerHTML = `<div class="empty">${q ? "No matches." : "No media indexed yet.<br>Click <b>Scan</b> to index your library."}</div>`;
     return;
   }
+  appendGrouped(views.timeline, items, tl.group, { list: timelineItems }, tl.end);
+  tl.end += items.length;
   timelineItems.push(...items);
-  appendGrouped(views.timeline, items, tl.group, { list: timelineItems });
-  tl.loading = false;
+  tl.loadingDown = false;
+  syncScrubber();
+  recheckSentinels();
+}
+
+// Load the page above the window (after a jump) without moving what's on
+// screen: measure the first rendered cell before and after, and scroll by the
+// difference.
+async function loadUp() {
+  if (tl.loadingUp || tl.start === 0 || tl.end === tl.start) return;
+  const myGen = tlGen;
+  tl.loadingUp = true;
+  const n = Math.min(PAGE, tl.start), offset = tl.start - n;
+  const p = timelineParams();
+  p.set("limit", n); p.set("offset", offset);
+  const items = await api(`/api/media?${p}`);
+  if (myGen !== tlGen) return;
+
+  const anchor = views.timeline.querySelector(".cell");
+  const before = anchor ? anchor.getBoundingClientRect().top : 0;
+  const tmp = document.createElement("div");
+  appendGrouped(tmp, items, { key: null, grid: null }, { list: timelineItems }, offset);
+  const groups = [...tmp.children];
+  const first = views.timeline.querySelector(".daygroup");
+  const last = groups[groups.length - 1];
+  if (first && last && last.dataset.key === first.dataset.key) {
+    // Same day continues across the page boundary: merge into one group.
+    first.querySelector(".grid").prepend(...last.querySelector(".grid").children);
+    groups.pop();
+  }
+  $("#topSentinel").after(...groups);
+  if (anchor) window.scrollBy(0, anchor.getBoundingClientRect().top - before);
+
+  timelineItems.unshift(...items);
+  tl.start = offset;
+  tl.loadingUp = false;
+  syncScrubber();
+  recheckSentinels();
 }
 
 let io;
-function observeSentinel() {
+function observeSentinels() {
   if (io) io.disconnect();
-  io = new IntersectionObserver((e) => { if (e[0].isIntersecting) loadMore(); }, { rootMargin: "600px" });
-  const s = $("#sentinel");
-  if (s) io.observe(s);
+  io = new IntersectionObserver((entries) => {
+    for (const e of entries) if (e.isIntersecting) (e.target.id === "topSentinel" ? loadUp : loadMore)();
+  }, { rootMargin: "600px" });
+  for (const id of ["topSentinel", "sentinel"]) {
+    const s = document.getElementById(id);
+    if (s) io.observe(s);
+  }
+}
+
+// The observer only fires on changes; after a load, a sentinel that is still
+// within reach (short page, tall screen) needs a nudge.
+function recheckSentinels() {
+  const near = (el) => {
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    return r.bottom > -600 && r.top < innerHeight + 600;
+  };
+  if (near($("#topSentinel"))) loadUp();
+  if (near($("#sentinel"))) loadMore();
 }
 
 // filter events (debounced search)
 let searchTimer;
 $("#search").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(resetTimeline, 250); });
-$("#kindFilter").addEventListener("change", resetTimeline);
-$("#geoFilter").addEventListener("change", resetTimeline);
+$("#kindFilter").addEventListener("change", () => resetTimeline());
+$("#geoFilter").addEventListener("change", () => resetTimeline());
+
+// ---- timeline date scrubber ----
+// A rail on the right maps the whole filtered list (not just what's loaded)
+// onto its height, using per-month counts from /api/media/months. Position is
+// by item index, so busy months get more rail. Drag/click/keys jump to a month.
+const scrub = {
+  el: $("#scrubber"),
+  months: [],      // [{month:"2024-07", count}], newest first (list order)
+  starts: [],      // starts[i] = list offset of months[i]'s first item
+  total: 0,
+  gen: 0,
+  dragging: false,
+  current: 0,      // index into months shown by the thumb
+  pinned: false,   // after a jump, hold the chosen month until the user scrolls
+  hideTimer: 0,
+};
+
+async function loadMonths() {
+  const gen = ++scrub.gen;
+  let months;
+  try {
+    months = await api(`/api/media/months?${timelineParams()}`);
+  } catch {
+    months = []; // the scrubber is optional; the timeline still works without it
+  }
+  if (gen !== scrub.gen) return;
+  scrub.months = months;
+  scrub.starts = [];
+  let n = 0;
+  for (const m of months) { scrub.starts.push(n); n += m.count; }
+  scrub.total = n;
+  renderScrubber();
+}
+
+const monthLabel = (m) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
+
+// month index containing list offset idx (binary search over starts)
+function monthAt(idx) {
+  let lo = 0, hi = scrub.starts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (scrub.starts[mid] <= idx) lo = mid; else hi = mid - 1;
+  }
+  return lo;
+}
+
+// rail geometry: y (px within the track) ↔ fraction of the list
+const TRACK_PAD = 14;
+function trackHeight() { return Math.max(1, scrub.el.clientHeight - 2 * TRACK_PAD); }
+function yOf(idx) { return TRACK_PAD + (idx / Math.max(1, scrub.total)) * trackHeight(); }
+function monthAtY(clientY) {
+  const r = scrub.el.getBoundingClientRect();
+  const f = Math.min(1, Math.max(0, (clientY - r.top - TRACK_PAD) / trackHeight()));
+  return monthAt(Math.min(scrub.total - 1, Math.floor(f * scrub.total)));
+}
+
+function scrubberVisible() {
+  return currentBase === "timeline" && scrub.months.length > 1;
+}
+
+function renderScrubber() {
+  const show = scrubberVisible();
+  scrub.el.classList.toggle("hidden", !show);
+  document.body.classList.toggle("has-scrubber", show);
+  if (!show) return;
+  // Sit below the sticky header + toolbar (the toolbar wraps on narrow screens).
+  scrub.el.style.top = `${$("#toolbar").getBoundingClientRect().bottom}px`;
+  // Labels where each year starts (its newest month, as the list runs newest
+  // first). A short range gets month labels too. When labels would collide,
+  // busier years win; a year that loses its label keeps a dot.
+  const years = new Set(scrub.months.map((m) => m.month.slice(0, 4)));
+  const byMonth = years.size <= 2;
+  const yearCount = {};
+  for (const m of scrub.months) yearCount[m.month.slice(0, 4)] = (yearCount[m.month.slice(0, 4)] || 0) + m.count;
+  const cands = [];
+  scrub.months.forEach((m, i) => {
+    const year = m.month.slice(0, 4);
+    const yearStart = i === 0 || scrub.months[i - 1].month.slice(0, 4) !== year;
+    if (!yearStart && !byMonth) return;
+    const text = yearStart ? year
+      : new Date(`${m.month}-01T00:00:00Z`).toLocaleDateString(undefined, { month: "short", timeZone: "UTC" });
+    cands.push({ y: yOf(scrub.starts[i]), text, yearStart, weight: yearStart ? 1e9 + yearCount[year] : m.count });
+  });
+  const placed = [];
+  const marks = scrub.el.querySelector(".sc-years");
+  marks.innerHTML = "";
+  for (const c of cands.sort((a, b) => b.weight - a.weight)) {
+    const mark = document.createElement("div");
+    if (placed.every((y) => Math.abs(y - c.y) >= 16)) {
+      mark.className = c.yearStart ? "sc-year" : "sc-year sc-month";
+      mark.textContent = c.text;
+      placed.push(c.y);
+    } else if (c.yearStart) mark.className = "sc-dot";
+    else continue;
+    mark.style.top = `${c.y}px`;
+    marks.appendChild(mark);
+  }
+  scrub.el.setAttribute("aria-valuemax", String(scrub.months.length - 1));
+  syncScrubber();
+}
+
+// list offset of the first cell at the top of the viewport. A sliver of the
+// previous row peeking under the toolbar doesn't count, so after a jump the
+// rail reads the month that's actually on screen.
+function topIndex() {
+  const viewTop = $("#toolbar").getBoundingClientRect().bottom + 40;
+  const below = (el) => el.getBoundingClientRect().bottom > viewTop;
+  const firstBelow = (els) => { // els are in document order; binary search
+    let lo = 0, hi = els.length - 1;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (below(els[mid])) hi = mid; else lo = mid + 1; }
+    return els[lo];
+  };
+  const groups = views.timeline.querySelectorAll(".daygroup");
+  if (!groups.length) return tl.start;
+  const cells = firstBelow(groups).querySelectorAll(".cell");
+  const c = cells.length ? firstBelow(cells) : null;
+  return c ? Number(c.dataset.idx) : tl.start;
+}
+
+// Move the thumb to where the view is (unless the user is dragging it).
+function syncScrubber() {
+  if (!scrubberVisible() || scrub.dragging || scrub.pinned) return;
+  const idx = topIndex();
+  scrub.current = monthAt(idx);
+  scrub.el.querySelector(".sc-thumb").style.top = `${yOf(idx)}px`;
+  scrub.el.setAttribute("aria-valuenow", String(scrub.current));
+  scrub.el.setAttribute("aria-valuetext", monthLabel(scrub.months[scrub.current].month));
+}
+
+function showBubble(monthIdx, y, sticky) {
+  const b = scrub.el.querySelector(".sc-bubble");
+  b.textContent = monthLabel(scrub.months[monthIdx].month);
+  b.style.top = `${y}px`;
+  b.classList.add("show");
+  clearTimeout(scrub.hideTimer);
+  if (!sticky) scrub.hideTimer = setTimeout(() => b.classList.remove("show"), 900);
+}
+function hideBubble() { scrub.el.querySelector(".sc-bubble").classList.remove("show"); }
+
+// Jump so month i is at the top: scroll within the loaded window if it's
+// there, otherwise restart the window at that month's offset.
+function jumpToMonth(i) {
+  if (!(i >= 0 && i < scrub.months.length)) return;
+  const offset = scrub.starts[i];
+  scrub.current = i;
+  // Near the end of the list the page may not scroll far enough to put the
+  // month at the top; keep showing the chosen month rather than snapping back.
+  scrub.pinned = true;
+  scrub.el.querySelector(".sc-thumb").style.top = `${yOf(offset)}px`;
+  scrub.el.setAttribute("aria-valuenow", String(i));
+  scrub.el.setAttribute("aria-valuetext", monthLabel(scrub.months[i].month));
+  const top = $("#toolbar").getBoundingClientRect().bottom;
+  const cellEl = views.timeline.querySelector(`.cell[data-idx="${offset}"]`);
+  if (cellEl) {
+    const group = cellEl.closest(".daygroup"); // a month's first item starts its day group
+    window.scrollTo(0, window.scrollY + group.getBoundingClientRect().top - top);
+  } else {
+    window.scrollTo(0, 0);
+    startWindow(offset);
+  }
+}
+
+scrub.el.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  scrub.dragging = true;
+  scrub.el.setPointerCapture(e.pointerId);
+  scrub.el.classList.add("dragging");
+  scrubTo(e.clientY);
+});
+// y within the rail for a pointer position, clamped to the track
+function railY(clientY) {
+  const r = scrub.el.getBoundingClientRect();
+  return Math.min(TRACK_PAD + trackHeight(), Math.max(TRACK_PAD, clientY - r.top));
+}
+scrub.el.addEventListener("pointermove", (e) => {
+  if (scrub.dragging) { scrubTo(e.clientY); return; }
+  // Hover follows the pointer; the bubble names the month under it.
+  const hover = scrub.el.querySelector(".sc-hover");
+  hover.style.top = `${railY(e.clientY)}px`;
+  hover.classList.add("show");
+  showBubble(monthAtY(e.clientY), railY(e.clientY), true);
+});
+scrub.el.addEventListener("pointerleave", () => {
+  if (scrub.dragging) return;
+  scrub.el.querySelector(".sc-hover").classList.remove("show");
+  hideBubble();
+});
+function scrubTo(clientY) {
+  const i = monthAtY(clientY);
+  scrub.current = i;
+  const y = railY(clientY);
+  scrub.el.querySelector(".sc-thumb").style.top = `${y}px`;
+  showBubble(i, y, true);
+}
+function endDrag(e) {
+  if (!scrub.dragging) return;
+  scrub.dragging = false;
+  scrub.el.classList.remove("dragging");
+  if (e.type === "pointerup") jumpToMonth(monthAtY(e.clientY));
+  scrub.el.querySelector(".sc-hover").classList.remove("show");
+  showBubble(scrub.current, yOf(scrub.starts[scrub.current]), false);
+}
+scrub.el.addEventListener("pointerup", endDrag);
+scrub.el.addEventListener("pointercancel", endDrag);
+
+// Keyboard: ↑/↓ a month, PageUp/PageDown a year, Home/End the ends.
+scrub.el.addEventListener("keydown", (e) => {
+  const n = scrub.months.length;
+  if (!n) return;
+  let i = scrub.current;
+  const yearOf = (k) => scrub.months[k].month.slice(0, 4);
+  switch (e.key) {
+    case "ArrowUp": i = Math.max(0, i - 1); break;
+    case "ArrowDown": i = Math.min(n - 1, i + 1); break;
+    case "Home": i = 0; break;
+    case "End": i = n - 1; break;
+    case "PageUp": { // start of this year, or of the next-newer year if already there
+      const startOfYear = (k) => { const y = yearOf(k); while (k > 0 && yearOf(k - 1) === y) k--; return k; };
+      const j = startOfYear(i);
+      i = j < i || i === 0 ? j : startOfYear(i - 1);
+      break;
+    }
+    case "PageDown": { // newest month of the next-older year
+      const y = yearOf(i);
+      while (i < n - 1 && yearOf(i) === y) i++;
+      break;
+    }
+    default: return;
+  }
+  e.preventDefault();
+  jumpToMonth(i);
+  showBubble(i, yOf(scrub.starts[i]), false);
+});
+
+// The user scrolling (rather than our own scrollTo) releases a jump's pin.
+const unpin = () => { scrub.pinned = false; };
+window.addEventListener("wheel", unpin, { passive: true });
+window.addEventListener("touchmove", unpin, { passive: true });
+window.addEventListener("keydown", (e) => {
+  if (e.target !== scrub.el && ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) unpin();
+});
+document.addEventListener("pointerdown", (e) => { if (!scrub.el.contains(e.target)) unpin(); });
+
+let scrollRaf = 0;
+window.addEventListener("scroll", () => {
+  if (scrollRaf || !scrubberVisible() || scrub.pinned) return;
+  scrollRaf = requestAnimationFrame(() => {
+    scrollRaf = 0;
+    syncScrubber();
+    if (!scrub.dragging) showBubble(scrub.current, yOf(topIndex()), false);
+  });
+}, { passive: true });
+window.addEventListener("resize", () => renderScrubber());
 
 // ---- albums ----
 // Bumped by each album-view render; a render whose fetch is overtaken by a
