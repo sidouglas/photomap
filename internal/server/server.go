@@ -42,6 +42,7 @@ func New(db *store.DB, scanner *scan.Scanner, cacheDir, ffmpeg string, webFS fs.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/media", s.handleList)
+	mux.HandleFunc("GET /api/media/months", s.handleMonths)
 	mux.HandleFunc("GET /api/media/{id}", s.handleItem)
 	mux.HandleFunc("GET /api/media/{id}/meta", s.handleItemMeta)
 	mux.HandleFunc("PUT /api/media/{id}/location", s.handleSetLocation)
@@ -69,6 +70,27 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
+	items, err := s.db.List(listFilter(r))
+	if err != nil {
+		httpError(w, err)
+		return
+	}
+	writeJSON(w, items)
+}
+
+// handleMonths returns per-month counts for the same filters as handleList,
+// for the timeline date scrubber.
+func (s *Server) handleMonths(w http.ResponseWriter, r *http.Request) {
+	months, err := s.db.Months(listFilter(r))
+	if err != nil {
+		httpError(w, err)
+		return
+	}
+	writeJSON(w, months)
+}
+
+// listFilter parses the shared media-list query parameters.
+func listFilter(r *http.Request) store.ListFilter {
 	q := r.URL.Query()
 	f := store.ListFilter{
 		Query:   q.Get("q"),
@@ -89,12 +111,7 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 			f.To = t
 		}
 	}
-	items, err := s.db.List(f)
-	if err != nil {
-		httpError(w, err)
-		return
-	}
-	writeJSON(w, items)
+	return f
 }
 
 func (s *Server) handleItem(w http.ResponseWriter, r *http.Request) {

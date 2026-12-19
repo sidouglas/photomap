@@ -280,41 +280,11 @@ type ListFilter struct {
 }
 
 func (d *DB) List(f ListFilter) ([]media.Item, error) {
+	from, where, args := f.sql()
 	q := `SELECT m.id, m.path, m.kind, m.taken_at, m.lat, m.lon, m.geo_source, m.width,
 	             m.height, m.duration, m.codec, m.camera_make, m.camera_model, m.size,
 	             m.thumb_status
-	      FROM media m`
-	var args []any
-	if f.AlbumID != 0 {
-		q += ` JOIN album_items ai ON ai.media_id = m.id AND ai.album_id = ?`
-		args = append(args, f.AlbumID)
-	}
-	if f.Tag != "" {
-		q += ` JOIN media_tags mt ON mt.media_id = m.id
-		       JOIN tags t ON t.id = mt.tag_id AND t.name_ci = ?`
-		args = append(args, foldTag(f.Tag))
-	}
-	q += ` WHERE 1=1`
-	if !f.From.IsZero() {
-		q += ` AND m.taken_at >= ?`
-		args = append(args, f.From.Unix())
-	}
-	if !f.To.IsZero() {
-		q += ` AND m.taken_at <= ?`
-		args = append(args, f.To.Unix())
-	}
-	if f.HasGeo {
-		q += ` AND m.lat IS NOT NULL AND m.lon IS NOT NULL`
-	}
-	if f.Kind != "" {
-		q += ` AND m.kind = ?`
-		args = append(args, string(f.Kind))
-	}
-	if f.Query != "" {
-		q += ` AND (m.path LIKE ? OR m.camera_model LIKE ? OR m.camera_make LIKE ?)`
-		like := "%" + f.Query + "%"
-		args = append(args, like, like, like)
-	}
+	      FROM ` + from + where
 	// id DESC breaks ties (burst shots, mtime fallbacks) so offset paging is
 	// stable and never skips/duplicates rows.
 	q += ` ORDER BY m.taken_at DESC, m.id DESC`
@@ -328,6 +298,71 @@ func (d *DB) List(f ListFilter) ([]media.Item, error) {
 	}
 	defer rows.Close()
 	return scanItems(rows)
+}
+
+// MonthCount is one bucket of the timeline histogram.
+type MonthCount struct {
+	Month string `json:"month"` // "2024-07" (wall-clock month of taken_at)
+	Count int    `json:"count"`
+}
+
+// Months returns item counts per month for the items f matches (Limit and
+// Offset ignored), newest first — the same order as List, so cumulative
+// counts give each month's starting offset. It drives the timeline date
+// scrubber without loading every item.
+func (d *DB) Months(f ListFilter) ([]MonthCount, error) {
+	from, where, args := f.sql()
+	rows, err := d.sql.Query(`SELECT strftime('%Y-%m', m.taken_at, 'unixepoch') AS mon, COUNT(*)
+	      FROM `+from+where+` GROUP BY mon ORDER BY mon DESC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []MonthCount{}
+	for rows.Next() {
+		var mc MonthCount
+		if err := rows.Scan(&mc.Month, &mc.Count); err != nil {
+			return nil, err
+		}
+		out = append(out, mc)
+	}
+	return out, rows.Err()
+}
+
+// sql builds the FROM (with joins) and WHERE clauses for the filter.
+func (f ListFilter) sql() (from, where string, args []any) {
+	from = `media m`
+	if f.AlbumID != 0 {
+		from += ` JOIN album_items ai ON ai.media_id = m.id AND ai.album_id = ?`
+		args = append(args, f.AlbumID)
+	}
+	if f.Tag != "" {
+		from += ` JOIN media_tags mt ON mt.media_id = m.id
+		       JOIN tags t ON t.id = mt.tag_id AND t.name_ci = ?`
+		args = append(args, foldTag(f.Tag))
+	}
+	where = ` WHERE 1=1`
+	if !f.From.IsZero() {
+		where += ` AND m.taken_at >= ?`
+		args = append(args, f.From.Unix())
+	}
+	if !f.To.IsZero() {
+		where += ` AND m.taken_at <= ?`
+		args = append(args, f.To.Unix())
+	}
+	if f.HasGeo {
+		where += ` AND m.lat IS NOT NULL AND m.lon IS NOT NULL`
+	}
+	if f.Kind != "" {
+		where += ` AND m.kind = ?`
+		args = append(args, string(f.Kind))
+	}
+	if f.Query != "" {
+		where += ` AND (m.path LIKE ? OR m.camera_model LIKE ? OR m.camera_make LIKE ?)`
+		like := "%" + f.Query + "%"
+		args = append(args, like, like, like)
+	}
+	return from, where, args
 }
 
 func (d *DB) Get(id int64) (media.Item, error) {
