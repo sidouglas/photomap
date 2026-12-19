@@ -168,7 +168,10 @@ function filterByTag(name) {
 // Reload the timeline from the top for the current filters (and the
 // scrubber's month histogram with it).
 function resetTimeline() {
-  scrub.pinned = false;
+  // Drop the old histogram first: its offsets don't apply to the new filter,
+  // so the rail stays hidden (and can't jump) until the matching one arrives.
+  Object.assign(scrub, { months: [], starts: [], total: 0, pinned: false });
+  renderScrubber();
   loadMonths();
   startWindow(0);
 }
@@ -189,7 +192,14 @@ async function loadMore() {
   tl.loadingDown = true;
   const p = timelineParams();
   p.set("limit", PAGE); p.set("offset", tl.end);
-  const items = await api(`/api/media?${p}`);
+  let items;
+  try {
+    items = await api(`/api/media?${p}`);
+  } catch {
+    // Leave the window as is; the sentinel retries when it next comes into view.
+    if (myGen === tlGen) tl.loadingDown = false;
+    return;
+  }
   if (myGen !== tlGen) return; // a newer reset superseded this load — discard it
   if (items.length < PAGE) tl.done = true;
   if (!items.length && tl.end === 0) {
@@ -215,7 +225,13 @@ async function loadUp() {
   const n = Math.min(PAGE, tl.start), offset = tl.start - n;
   const p = timelineParams();
   p.set("limit", n); p.set("offset", offset);
-  const items = await api(`/api/media?${p}`);
+  let items;
+  try {
+    items = await api(`/api/media?${p}`);
+  } catch {
+    if (myGen === tlGen) tl.loadingUp = false; // retry when the sentinel is next reached
+    return;
+  }
   if (myGen !== tlGen) return;
 
   const anchor = views.timeline.querySelector(".cell");
