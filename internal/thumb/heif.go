@@ -313,7 +313,9 @@ func GenerateHEIF(ffmpeg, srcPath, dstPath string, maxDim int, small bool) error
 }
 
 // runFFmpegFrame runs ffmpeg with args (output path appended) and atomically
-// moves the produced JPEG to dstPath.
+// moves the produced JPEG to dstPath. The output is written with the raw
+// mjpeg muxer rather than image2: a single MJPEG frame is a plain JPEG, and
+// Synology's trimmed ffmpeg builds ship the mjpeg muxer but not image2.
 func runFFmpegFrame(ffmpeg string, args []string, srcPath, dstPath string) error {
 	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
 		return err
@@ -321,7 +323,7 @@ func runFFmpegFrame(ffmpeg string, args []string, srcPath, dstPath string) error
 	tmp := dstPath + ".tmp.jpg"
 	ctx, cancel := context.WithTimeout(context.Background(), videoThumbTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, ffmpeg, append(args, tmp)...).CombinedOutput()
+	out, err := exec.CommandContext(ctx, ffmpeg, append(args, "-f", "mjpeg", tmp)...).CombinedOutput()
 	if err != nil {
 		os.Remove(tmp)
 		return fmt.Errorf("ffmpeg thumb %s: %w: %s", filepath.Base(srcPath), err, tail(out))

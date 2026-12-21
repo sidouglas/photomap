@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"runtime/debug"
+	"strings"
 
 	"photomap/internal/config"
 	"photomap/internal/ffbin"
@@ -47,8 +48,14 @@ func main() {
 	// All metadata and GoPro GPS come from the pure-Go MP4 reader.
 	ffmpeg := ffbin.Resolve(cfg.FFmpeg, "ffmpeg")
 	ffVersion := ffbin.Version(ffmpeg)
-	log.Printf("photomap: ffmpeg=%s (%s; optional; video + HEIC thumbnails)",
-		ffmpeg, okText(ffVersion != ""))
+	ffState := okText(ffVersion != "")
+	if ffVersion != "" {
+		if missing := ffbin.MissingDecoders(ffmpeg, "h264", "hevc"); len(missing) > 0 {
+			// e.g. DSM's stock /usr/bin/ffmpeg: runs, but can't decode camera video.
+			ffState = "NO " + strings.Join(missing, "/") + " DECODER — video thumbnails will fail; see DEPLOY.md"
+		}
+	}
+	log.Printf("photomap: ffmpeg=%s (%s; optional; video + HEIC thumbnails)", ffmpeg, ffState)
 	// Thumbnails that failed under a different (or no) ffmpeg get another try.
 	if n, err := db.RetryFailedThumbsOnChange("ffmpeg_version", ffVersion); err != nil {
 		log.Printf("photomap: reset failed thumbnails: %v", err)

@@ -48,18 +48,29 @@ ldd --version | head -1
 
 Then choose one:
 
-**Option A — SynoCommunity package (easiest).**
-Add the SynoCommunity package source in **Package Center → Settings → Package Sources**
-(`https://packages.synocommunity.com/`), install **ffmpeg**, then point PhotoMap at it
-by adding its bin dir to `PATH` in `config.env` is not enough — instead symlink the two
-binaries next to PhotoMap:
+> **DSM's own `/usr/bin/ffmpeg` won't do.** It runs, but Synology strips its H.264/HEVC
+> decoders, so every video thumbnail fails. PhotoMap's startup log says
+> `NO h264/hevc DECODER` when that's the ffmpeg it found.
+
+**Option A — Advanced Media Extensions (easiest).**
+In **Package Center → Installed → Advanced Media Extensions → Open**, install/enable the
+**HEVC** (and AVC) codecs. That puts a full ffmpeg 4.1 at
+`/var/packages/CodecPack/target/bin/ffmpeg41`, which PhotoMap finds **automatically** —
+nothing to copy or link. Restart PhotoMap afterwards; the log should show that path with
+`ok`, and thumbnails that failed before are retried. (ffmpeg 4.1 covers GoPro/phone video
+but not iPhone HEIC tile grids — those use Synology's own `@eaDir` thumbnails, or need
+Option B.)
+
+**Option A2 — SynoCommunity package.** Add the SynoCommunity package source
+(`https://packages.synocommunity.com/`) in **Package Center → Settings → Package
+Sources**, install **ffmpeg**, then symlink it next to PhotoMap (a binary next to
+`photomap` takes priority):
 
 ```sh
 ln -sf /var/packages/ffmpeg/target/bin/ffmpeg  /volume1/apps/photomap-ds220j/ffmpeg
-ln -sf /var/packages/ffmpeg/target/bin/ffprobe /volume1/apps/photomap-ds220j/ffprobe
 ```
 
-(the exact path may differ by package version — `find /var/packages -name ffprobe` to locate it.)
+(the exact path may differ by package version — `find /var/packages -name ffmpeg` to locate it.)
 
 **Option B — a static build.** Download a static ARM64 ffmpeg, put `ffmpeg` and
 `ffprobe` next to the `photomap` binary, and `chmod +x` them. If `ldd --version` above
