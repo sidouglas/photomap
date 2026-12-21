@@ -313,7 +313,9 @@ func GenerateHEIF(ffmpeg, srcPath, dstPath string, maxDim int, small bool) error
 }
 
 // runFFmpegFrame runs ffmpeg with args (output path appended) and atomically
-// moves the produced JPEG to dstPath.
+// moves the produced JPEG to dstPath. The output is written with the raw
+// mjpeg muxer rather than image2: a single MJPEG frame is a plain JPEG, and
+// Synology's trimmed ffmpeg builds ship the mjpeg muxer but not image2.
 func runFFmpegFrame(ffmpeg string, args []string, srcPath, dstPath string) error {
 	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
 		return err
@@ -321,12 +323,15 @@ func runFFmpegFrame(ffmpeg string, args []string, srcPath, dstPath string) error
 	tmp := dstPath + ".tmp.jpg"
 	ctx, cancel := context.WithTimeout(context.Background(), videoThumbTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, ffmpeg, append(args, tmp)...).CombinedOutput()
+	out, err := exec.CommandContext(ctx, ffmpeg, append(args, "-f", "mjpeg", tmp)...).CombinedOutput()
 	if err != nil {
 		os.Remove(tmp)
 		return fmt.Errorf("ffmpeg thumb %s: %w: %s", filepath.Base(srcPath), err, tail(out))
 	}
-	if _, err := os.Stat(tmp); err != nil {
+	// ffmpeg can exit 0 having encoded nothing (e.g. no frame after the seek
+	// point), leaving an empty file: that's a failure, not a thumbnail.
+	if fi, err := os.Stat(tmp); err != nil || fi.Size() == 0 {
+		os.Remove(tmp)
 		return fmt.Errorf("ffmpeg produced no frame for %s", filepath.Base(srcPath))
 	}
 	return os.Rename(tmp, dstPath)

@@ -43,7 +43,8 @@ bundle:
 	cp deploy/config.env.example $(DIST)/photomap-ds220j/config.env.example
 	cp deploy/DEPLOY.md $(DIST)/photomap-ds220j/DEPLOY.md
 	chmod +x $(DIST)/photomap-ds220j/$(BIN) $(DIST)/photomap-ds220j/run.sh
-	cd $(DIST) && tar czf photomap-ds220j.tar.gz photomap-ds220j
+	# COPYFILE_DISABLE keeps macOS ._* metadata files out of the tarball.
+	cd $(DIST) && COPYFILE_DISABLE=1 tar czf photomap-ds220j.tar.gz photomap-ds220j
 	@echo "bundle: $(DIST)/photomap-ds220j.tar.gz"
 
 clean:
