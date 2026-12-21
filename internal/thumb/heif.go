@@ -328,7 +328,10 @@ func runFFmpegFrame(ffmpeg string, args []string, srcPath, dstPath string) error
 		os.Remove(tmp)
 		return fmt.Errorf("ffmpeg thumb %s: %w: %s", filepath.Base(srcPath), err, tail(out))
 	}
-	if _, err := os.Stat(tmp); err != nil {
+	// ffmpeg can exit 0 having encoded nothing (e.g. no frame after the seek
+	// point), leaving an empty file: that's a failure, not a thumbnail.
+	if fi, err := os.Stat(tmp); err != nil || fi.Size() == 0 {
+		os.Remove(tmp)
 		return fmt.Errorf("ffmpeg produced no frame for %s", filepath.Base(srcPath))
 	}
 	return os.Rename(tmp, dstPath)

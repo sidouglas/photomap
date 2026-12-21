@@ -52,7 +52,13 @@ Then choose one:
 > decoders, so every video thumbnail fails. PhotoMap's startup log says
 > `NO h264/hevc DECODER` when that's the ffmpeg it found.
 
-**Option A — Advanced Media Extensions (easiest).**
+> **DS220j:** Advanced Media Extensions reports "Your system is not compatible", so use
+> **Option B**. BtbN's `ffmpeg-n8.1-latest-linuxarm64-gpl-8.1.tar.xz` is verified working
+> on a DS220j (DSM 7.4.1, glibc 2.36, kernel 4.4 — it runs despite declaring 4.18): copy
+> just its `bin/ffmpeg` next to `photomap`. A 4K GoPro HEVC grid thumbnail takes ~3.5 s
+> and ~80 MB.
+
+**Option A — Advanced Media Extensions (easiest, where supported).**
 In **Package Center → Installed → Advanced Media Extensions → Open**, install/enable the
 **HEVC** (and AVC) codecs. That puts a full ffmpeg 4.1 at
 `/var/packages/CodecPack/target/bin/ffmpeg41`, which PhotoMap finds **automatically** —
