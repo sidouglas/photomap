@@ -4,14 +4,19 @@ DIST     := dist
 LDFLAGS  := -s -w
 GOBUILD  := CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)"
 
-.PHONY: all build run test vet e2elinux-arm64 linux-amd64 bundle clean
+# Package version for the .spk; the build number (commit count) keeps DSM upgrades ordered.
+VERSION  ?= 0.1.0
+BUILD    ?= $(shell git rev-list --count HEAD)
+SPK_VERSION := $(VERSION)-$(shell printf '%04d' $(BUILD))
+
+.PHONY: all build run test vet e2e linux-arm64 linux-amd64 bundle spk clean
 
 ## build for the host (development)
 build:
 	go build -o $(BIN) .
 
 run: build
-	./$(BIN) -library ./sample -cache ./data -addr :8080
+	./$(BIN) -library ./sample -cache ./data -addr :4321
 
 test:
 	go test ./...
@@ -46,6 +51,10 @@ bundle:
 	# COPYFILE_DISABLE keeps macOS ._* metadata files out of the tarball.
 	cd $(DIST) && COPYFILE_DISABLE=1 tar czf photomap-ds220j.tar.gz photomap-ds220j
 	@echo "bundle: $(DIST)/photomap-ds220j.tar.gz"
+
+## build the DSM 7 package for ARM64 models (install via Package Center → Manual Install)
+spk: linux-arm64
+	sh deploy/spk/build.sh $(DIST)/$(BIN)-linux-arm64 $(SPK_VERSION) $(DIST)
 
 clean:
 	rm -rf $(DIST) $(BIN)

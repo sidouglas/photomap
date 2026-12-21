@@ -105,8 +105,8 @@ Viewer with the Synology-style info panel (camera settings, location, Open-in-Op
 
 ```sh
 go build -o photomap .
-./photomap -library /path/to/photos -cache ./data -addr :8080
-# open http://localhost:8080
+./photomap -library /path/to/photos -cache ./data -addr :4321
+# open http://localhost:4321
 ```
 
 Flags (or `PHOTOMAP_LIBRARY` / `PHOTOMAP_CACHE` / `PHOTOMAP_ADDR` / `PHOTOMAP_DB`):
@@ -115,7 +115,7 @@ Flags (or `PHOTOMAP_LIBRARY` / `PHOTOMAP_CACHE` / `PHOTOMAP_ADDR` / `PHOTOMAP_DB
 |---|---|---|
 | `-library` | `./sample` | read-only photo/video root to scan |
 | `-cache` | `./data` | writable dir for the SQLite DB + thumbnail cache |
-| `-addr` | `:8080` | listen address |
+| `-addr` | `:4321` | listen address |
 | `-db` | `<cache>/photomap.db` | SQLite file path |
 
 ## Tests
@@ -133,6 +133,8 @@ See [e2e/README.md](e2e/README.md) for running single tests, debugging, and trac
 
 ## Deploy to a Synology NAS (no Docker)
 
-`make bundle` builds a ready-to-copy tarball; [deploy/DEPLOY.md](deploy/DEPLOY.md) walks
-through copying it over, pointing `-library` at `/volume1/photo`, and running it at boot
-via DSM Task Scheduler.
+`make spk` builds a DSM 7 package for ARM64 models. Install it with **Package Center →
+Manual Install**. A short wizard asks which folder holds your photos and offers to download
+ffmpeg. PhotoMap then runs at boot, with Run/Stop and a log in Package Center. For other
+models there's a manual route: `make bundle` builds a tarball that runs from DSM Task
+Scheduler. Both are covered in [deploy/DEPLOY.md](deploy/DEPLOY.md).

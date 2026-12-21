@@ -1,0 +1,9 @@
+#!/bin/sh
+# Deletes PhotoMap's own data only when the uninstall wizard's box is ticked.
+# Also runs during an upgrade, where the box is never set, so data is kept.
+. "$(dirname "$0")/common"
+
+if [ "${wizard_delete_data:-false}" = "true" ]; then
+	rm -rf "$PKGVAR/data" "$CONFIG" "$FFMPEG" "$LOG" "$LOG.1" "$PIDFILE"
+fi
+exit 0
