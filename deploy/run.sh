@@ -13,7 +13,7 @@ fi
 
 LIBRARY="${LIBRARY:-/volume1/photo}"   # read-only photo/video library
 CACHE="${CACHE:-$APPDIR/data}"         # writable: SQLite DB + thumbnail cache
-ADDR="${ADDR:-:8080}"                  # listen address
+ADDR="${ADDR:-:4321}"                  # listen address
 
 # Find a bundled ffmpeg/ffprobe sitting next to this script before the system PATH.
 export PATH="$APPDIR:$PATH"

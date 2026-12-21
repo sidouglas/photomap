@@ -1,0 +1,21 @@
+#!/bin/sh
+# Saves the wizard's settings and, if asked, downloads ffmpeg.
+# Runs on install and on upgrade; PKGVAR (index, thumbnails, config) survives upgrades.
+. "$(dirname "$0")/common"
+
+mkdir -p "$PKGVAR/data"
+
+if [ -n "${wizard_share:-}" ]; then
+	write_config "$wizard_share" "$(clean_subpath "${wizard_subpath:-}")"
+fi
+
+if [ "${wizard_ffmpeg:-false}" = "true" ] && [ ! -x "$FFMPEG" ]; then
+	fetch_ffmpeg
+fi
+
+if [ -f "$CONFIG" ]; then
+	. "$CONFIG"
+	problem=$(access_problem "$(library_path)")
+	[ -n "$problem" ] && msg "Note: $problem Then click Scan in PhotoMap."
+fi
+exit 0

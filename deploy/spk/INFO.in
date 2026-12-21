@@ -1,0 +1,14 @@
+package="photomap"
+version="@VERSION@"
+displayname="PhotoMap"
+description="A Google-Photos-style timeline and map for the photos and videos you already keep on your NAS. Read-only: PhotoMap never changes your files."
+maintainer="sidouglas"
+maintainer_url="https://github.com/sidouglas/photomap"
+arch="armv8"
+os_min_ver="7.0-40000"
+thirdparty="yes"
+ctl_stop="yes"
+# Open (and the DSM main menu) launch ui/config's shortcut, which pins http://:4321.
+# INFO's adminprotocol is ignored: DSM reuses its own scheme, i.e. https.
+dsmuidir="ui"
+dsmappname="com.github.sidouglas.photomap"

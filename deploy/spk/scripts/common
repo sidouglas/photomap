@@ -1,0 +1,128 @@
+# Shared by the PhotoMap package scripts (sourced, not run).
+# DSM 7 runs every script as the unprivileged "photomap" package user.
+
+PKG=photomap
+PKGDEST="${SYNOPKG_PKGDEST:-/var/packages/$PKG/target}"   # replaced on every upgrade
+PKGVAR="${SYNOPKG_PKGVAR:-/var/packages/$PKG/var}"        # kept across upgrades
+CONFIG="$PKGVAR/config.env"
+LOG="$PKGVAR/photomap.log"
+PIDFILE="$PKGVAR/photomap.pid"
+FFMPEG="$PKGVAR/ffmpeg"
+
+# BtbN's static linuxarm64 build — verified on a DS220j (DSM 7.4.1, kernel 4.4).
+# The release branch first; master if that branch has since been retired.
+FFMPEG_URLS="https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-linuxarm64-gpl-8.1.tar.xz
+https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linuxarm64-gpl.tar.xz"
+
+# msg TEXT — shown to the user by Package Center when the step finishes.
+msg() {
+	if [ -n "${SYNOPKG_TEMP_LOGFILE:-}" ]; then
+		printf '%s\n' "$*" >> "$SYNOPKG_TEMP_LOGFILE"
+	fi
+}
+
+# clean_subpath PATH — trims surrounding slashes; fails on any ".." segment.
+clean_subpath() {
+	p=$(printf '%s' "$1" | sed 's#^/*##; s#/*$##')
+	case "/$p/" in
+	*/../*) return 1 ;;
+	esac
+	printf '%s' "$p"
+}
+
+# library_path — the library folder from SHARE/SUBPATH (or LIBRARY, if set).
+library_path() {
+	if [ -n "${LIBRARY:-}" ]; then
+		printf '%s\n' "$LIBRARY"
+		return
+	fi
+	base="/var/packages/$PKG/shares/$SHARE"
+	if [ ! -e "$base" ]; then
+		for v in /volume*; do
+			if [ -d "$v/$SHARE" ]; then
+				base="$v/$SHARE"
+				break
+			fi
+		done
+	fi
+	if [ -n "${SUBPATH:-}" ]; then
+		printf '%s/%s\n' "$base" "$SUBPATH"
+	else
+		printf '%s\n' "$base"
+	fi
+}
+
+# blocked_dir PATH — the first folder on PATH this user can't enter, if any.
+# Typically a home folder in plain Unix mode (drwx------): the package's grant
+# on the "homes" share is an ACL, and doesn't reach inside it.
+blocked_dir() {
+	d="" found=""
+	old_ifs=$IFS
+	IFS=/
+	set -f
+	for part in $1; do
+		[ -n "$part" ] || continue
+		d="$d/$part"
+		[ -d "$d" ] || break
+		if [ ! -x "$d" ]; then
+			found=$(readlink -f "$d")
+			break
+		fi
+	done
+	IFS=$old_ifs
+	set +f
+	[ -n "$found" ] && printf '%s\n' "$found"
+}
+
+# access_problem PATH — explains why PATH can't be scanned; silent if it can.
+access_problem() {
+	if b=$(blocked_dir "$1"); then
+		echo "PhotoMap can't get into $b. To let it pass through without letting anyone list that folder, have the folder's owner run: chmod o+x $b (or, if the folder uses Synology ACLs, give the photomap user Read in Control Panel > Shared Folder > Edit > Permissions > System internal user)."
+	elif [ ! -d "$1" ]; then
+		echo "$1 doesn't exist. Check SHARE and SUBPATH in $CONFIG."
+	elif ! ls "$1" > /dev/null 2>&1; then
+		echo "PhotoMap can't read $1. Give the photomap user Read permission in Control Panel > Shared Folder > Edit > Permissions > System internal user."
+	fi
+}
+
+# quote VALUE — single-quotes VALUE for a sourced shell file.
+quote() {
+	printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+# write_config SHARE SUBPATH — saves the wizard's answers, keeping ADDR/LIBRARY edits.
+write_config() {
+	addr=":4321"
+	extra=""
+	if [ -f "$CONFIG" ]; then
+		addr=$(. "$CONFIG"; printf '%s' "${ADDR:-:4321}")
+		# :8080 was the first release's default, not a choice: move it along.
+		[ "$addr" = ":8080" ] && addr=":4321"
+		extra=$(grep -E '^#?LIBRARY=' "$CONFIG" || true)
+	fi
+	{
+		echo "# PhotoMap settings. Edit, then Stop and Run the package in Package Center."
+		echo "SHARE=$(quote "$1")"
+		echo "SUBPATH=$(quote "$2")"
+		echo "ADDR=$(quote "$addr")"
+		echo "# Uncomment to read a library outside SHARE/SUBPATH (the photomap user needs read access):"
+		if [ -n "$extra" ]; then echo "$extra"; else echo "#LIBRARY=/volume1/photo"; fi
+	} > "$CONFIG.tmp" && mv -f "$CONFIG.tmp" "$CONFIG"
+}
+
+# fetch_ffmpeg — downloads ffmpeg into PKGVAR. Never fails the install.
+fetch_ffmpeg() {
+	tmp="$PKGVAR/ffmpeg-download.tar.xz"
+	for url in $FFMPEG_URLS; do
+		if curl -fsSL --retry 2 --connect-timeout 20 -o "$tmp" "$url" &&
+			tar -xJf "$tmp" -C "$PKGVAR" --wildcards --strip-components=2 '*/bin/ffmpeg' &&
+			"$FFMPEG" -version > /dev/null 2>&1; then
+			rm -f "$tmp"
+			msg "ffmpeg downloaded: $("$FFMPEG" -version 2>&1 | head -n 1 | cut -d' ' -f1-3)."
+			return 0
+		fi
+		rm -f "$tmp" "$FFMPEG"
+	done
+	msg "Couldn't download ffmpeg, so non-GoPro videos and some HEIC photos will show a placeholder instead of a thumbnail. Everything else works. To try again, reinstall the package with the same .spk (your index is kept)."
+	return 0
+}

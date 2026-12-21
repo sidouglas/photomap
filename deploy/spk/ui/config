@@ -1,0 +1,16 @@
+{
+	".url": {
+		"com.github.sidouglas.photomap": {
+			"type": "url",
+			"title": "PhotoMap",
+			"desc": "Timeline and map of your photos and videos",
+			"icon": "images/photomap-{0}.png",
+			"protocol": "http",
+			"port": "4321",
+			"url": "/",
+			"allUsers": true,
+			"grantPrivilege": "local",
+			"advanceGrantPrivilege": true
+		}
+	}
+}

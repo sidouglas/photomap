@@ -1,0 +1,12 @@
+[{
+	"step_title": "Uninstall PhotoMap",
+	"items": [{
+		"type": "multiselect",
+		"desc": "Your photos and videos are never touched. Unless you tick this box, PhotoMap keeps its own data (the index, albums, tags, manual geotags and thumbnails), so a reinstall picks up where you left off.",
+		"subitems": [{
+			"key": "wizard_delete_data",
+			"desc": "Also delete PhotoMap's index, albums, tags, geotags and thumbnails",
+			"defaultValue": false
+		}]
+	}]
+}]

@@ -1,0 +1,52 @@
+#!/bin/sh
+# Package Center's Run/Stop/status hooks for PhotoMap.
+. "$(dirname "$0")/common"
+
+running() {
+	[ -f "$PIDFILE" ] || return 1
+	pid=$(cat "$PIDFILE")
+	[ -n "$pid" ] && grep -q photomap "/proc/$pid/cmdline" 2> /dev/null
+}
+
+start() {
+	running && return 0
+	[ -f "$CONFIG" ] && . "$CONFIG"
+	lib=$(library_path)
+	mkdir -p "$PKGVAR/data"
+	# Bound the log: rotate once past 1 MB.
+	if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 1048576 ]; then
+		mv -f "$LOG" "$LOG.1"
+	fi
+	set -- -library "$lib" -cache "$PKGVAR/data" -addr "${ADDR:-:4321}"
+	# Otherwise photomap finds ffmpeg itself (e.g. Advanced Media Extensions').
+	[ -x "$FFMPEG" ] && set -- "$@" -ffmpeg "$FFMPEG"
+	problem=$(access_problem "$lib")
+	[ -n "$problem" ] && echo "$(date '+%F %T') $problem" >> "$LOG"
+	echo "$(date '+%F %T') starting photomap $*" >> "$LOG"
+	nohup "$PKGDEST/bin/photomap" "$@" >> "$LOG" 2>&1 &
+	echo $! > "$PIDFILE"
+	sleep 2
+	running
+}
+
+stop() {
+	running || { rm -f "$PIDFILE"; return 0; }
+	pid=$(cat "$PIDFILE")
+	kill "$pid"
+	i=0
+	while running && [ $i -lt 10 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	running && kill -9 "$pid"
+	rm -f "$PIDFILE"
+	return 0
+}
+
+case "$1" in
+start) start ;;
+stop) stop ;;
+status) running || exit 3 ;;
+log) echo "$LOG" ;;
+*) exit 1 ;;
+esac
