@@ -32,3 +32,21 @@ func TestMissingFrom(t *testing.T) {
 		t.Errorf("legend parsed as decoder: %v", got)
 	}
 }
+
+// Each part of the fingerprint changes it on its own, so any of them
+// triggers the failed-thumbnail retry at startup.
+func TestFingerprintDistinguishesEachPart(t *testing.T) {
+	base := Fingerprint("/usr/bin/ffmpeg", "ffmpeg version 4.1.9", []string{"h264", "hevc"})
+	for name, other := range map[string]string{
+		"path":     Fingerprint("/var/packages/CodecPack/target/bin/ffmpeg41", "ffmpeg version 4.1.9", []string{"h264", "hevc"}),
+		"version":  Fingerprint("/usr/bin/ffmpeg", "ffmpeg version 8.1", []string{"h264", "hevc"}),
+		"decoders": Fingerprint("/usr/bin/ffmpeg", "ffmpeg version 4.1.9", nil),
+	} {
+		if other == base {
+			t.Errorf("changing the %s left the fingerprint unchanged", name)
+		}
+	}
+	if again := Fingerprint("/usr/bin/ffmpeg", "ffmpeg version 4.1.9", []string{"h264", "hevc"}); again != base {
+		t.Error("fingerprint is not stable for identical input")
+	}
+}

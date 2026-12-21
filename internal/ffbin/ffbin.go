@@ -96,3 +96,12 @@ func missingFrom(list string, codecs []string) []string {
 	}
 	return missing
 }
+
+// Fingerprint identifies the ffmpeg in use well enough to tell when thumbnail
+// builds that failed under it deserve a retry: its path, its version line,
+// and which of the decoders we need it lacks. Any of these can change on its
+// own — Advanced Media Extensions' ffmpeg 4.1 can replace DSM's stock 4.1.9
+// at a different path, or a build can gain decoders at the same version.
+func Fingerprint(path, version string, missingDecoders []string) string {
+	return path + "\n" + version + "\nmissing=" + strings.Join(missingDecoders, ",")
+}
